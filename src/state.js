@@ -179,7 +179,8 @@ export const QUICK_WATERMARK_PRESETS = {
 
 export function createDefaultOcrConfig() {
   return {
-    provider: 'gemini', // 'gemini' | 'openai' | 'tesseract'
+    provider: 'tesseract', // 'tesseract' (free offline, default) | 'gemini' | 'openai'
+    providerChosen: false, // true once the user explicitly picks a mode
     geminiModel: 'gemini-3.5-flash-lite',
     geminiCustomModel: '',
     geminiApiKey: '',
@@ -192,13 +193,18 @@ export function createDefaultOcrConfig() {
 
 export function loadOcrConfig() {
   const def = createDefaultOcrConfig();
+  let cfg = def;
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.OCR_CONFIG);
-    if (!raw) return def;
-    return { ...def, ...JSON.parse(raw) };
+    if (raw) cfg = { ...def, ...JSON.parse(raw) };
   } catch {
-    return def;
+    cfg = def;
   }
+  // If an AI provider is selected but has no key saved, fall back to Free Offline OCR
+  // so OCR always works in one click.
+  if (cfg.provider === 'gemini' && !(cfg.geminiApiKey || '').trim()) cfg.provider = 'tesseract';
+  if (cfg.provider === 'openai' && !(cfg.openaiApiKey || '').trim()) cfg.provider = 'tesseract';
+  return cfg;
 }
 
 export function saveOcrConfig(cfg) {

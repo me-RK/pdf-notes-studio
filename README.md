@@ -18,7 +18,7 @@ A fast, 100% client-side web studio for **cleaning up handwritten PDF scans**, *
 - **Handwriting OCR & Clean Typeset PDF:**
   - **Google Gemini (Free Tier)** default (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-helium`, or custom model).
   - **OpenAI-Compatible / OpenRouter** vision provider option.
-  - **Offline Browser OCR (Tesseract.js)** fallback with zero API key needed.
+  - **Free Offline OCR (Tesseract.js)**: the default when no API key is saved. Pick it from the **OCR Mode** switcher at the top of the *OCR & PDF* tab and click **Run Free Offline OCR (Page)** or **All Pages**. No key or setup needed. The OCR engine, WebAssembly core and English language model are hosted with the app itself (about 7 MB, downloaded on first use and then cached by the browser).
   - Side-by-side Original Scan + Markdown Editor / Live Preview, then export a styled A4 PDF with crisp headings, bullets, bordered tables, page numbers, optional original scan appendix, and optional watermark.
 
 ## Using Free Gemini Handwriting OCR

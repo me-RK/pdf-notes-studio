@@ -542,8 +542,28 @@
 
         <!-- TAB 3: OCR & Clean PDF -->
         <div id="tab-ocr" class="tab-panel">
+          <div class="panel-section" id="ocr-mode-section">
+            <div class="section-title">OCR Mode</div>
+            <div class="ocr-mode-switch" id="ocr-mode-switch" role="radiogroup" aria-label="OCR mode">
+              <button type="button" class="mode-card" data-provider="tesseract" role="radio">
+                <span class="mode-name">Free Offline OCR</span>
+                <span class="mode-sub">No API key · runs in browser</span>
+              </button>
+              <button type="button" class="mode-card" data-provider="gemini" role="radio">
+                <span class="mode-name">Gemini AI</span>
+                <span class="mode-sub">Free key · best handwriting</span>
+              </button>
+              <button type="button" class="mode-card" data-provider="openai" role="radio">
+                <span class="mode-name">OpenAI / Custom</span>
+                <span class="mode-sub">OpenRouter compatible</span>
+              </button>
+            </div>
+            <div id="ocr-mode-note" class="ocr-mode-note"></div>
+            <button type="button" id="btn-ocr-paste-key" class="btn btn-secondary btn-sm hidden" style="width:100%; margin-top:8px;">Paste free Gemini key</button>
+          </div>
+
           <div class="panel-section">
-            <div class="section-title">Handwriting OCR Engine</div>
+            <div class="section-title">Run OCR</div>
             <div class="ocr-summary-card">
               <div>
                 <div id="ocr-engine-name" class="ocr-engine-name">Google Gemini (Free Tier)</div>

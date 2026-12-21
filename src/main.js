@@ -603,32 +603,94 @@ function refreshSavedPresetsSelect() {
   });
 }
 
+function hasKeyFor(provider) {
+  const cfg = appState.ocrConfig;
+  if (provider === 'gemini') return Boolean((cfg.geminiApiKey || '').trim());
+  if (provider === 'openai') return Boolean((cfg.openaiApiKey || '').trim());
+  return true;
+}
+
+function setOcrProvider(provider, { openSettingsIfMissingKey = true } = {}) {
+  appState.ocrConfig.provider = provider;
+  appState.ocrConfig.providerChosen = true;
+  saveOcrConfig(appState.ocrConfig);
+  updateOcrProviderBadges();
+  if (provider !== 'tesseract' && !hasKeyFor(provider) && openSettingsIfMissingKey) {
+    openOcrModal();
+    $('sel-ocr-provider').value = provider;
+    toggleOcrProviderFields(provider);
+  }
+}
+
 function updateOcrProviderBadges() {
   const cfg = appState.ocrConfig;
   const dot = $('ocr-provider-dot');
   const badge = $('ocr-provider-badge');
   const nameEl = $('ocr-engine-name');
   const subEl = $('ocr-engine-sub');
+  const note = $('ocr-mode-note');
+  const pasteBtn = $('btn-ocr-paste-key');
+
+  document.querySelectorAll('#ocr-mode-switch .mode-card').forEach(b => {
+    const on = b.dataset.provider === cfg.provider;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+
+  const geminiKey = hasKeyFor('gemini');
+  let pageLabel = 'OCR Current Page';
+  let allLabel = 'OCR All Pages';
+  note.classList.remove('warn', 'ok');
+  pasteBtn.classList.add('hidden');
 
   if (cfg.provider === 'gemini') {
     const model = cfg.geminiCustomModel || cfg.geminiModel;
-    const hasKey = Boolean(cfg.geminiApiKey && cfg.geminiApiKey.trim());
-    dot.classList.toggle('ready', hasKey);
-    badge.textContent = hasKey ? 'OCR: Gemini ✓' : 'OCR: Gemini';
+    dot.classList.toggle('ready', geminiKey);
+    badge.textContent = geminiKey ? 'OCR: Gemini ✓' : 'OCR: Gemini';
     nameEl.textContent = 'Google Gemini (Free Tier)';
-    subEl.textContent = `${model} · ${hasKey ? 'API key saved' : 'Click Configure to paste free key'}`;
+    subEl.textContent = `${model} · ${geminiKey ? 'API key saved' : 'Key not set'}`;
+    pageLabel = 'Run Gemini OCR (Page)';
+    allLabel = 'All Pages';
+    if (geminiKey) {
+      note.textContent = 'Gemini AI understands handwriting, tables and diagrams best. Page images are sent to Google.';
+      note.classList.add('ok');
+    } else {
+      note.textContent = 'Gemini needs a free API key. Paste one, or use Free Offline OCR with no setup.';
+      note.classList.add('warn');
+      pasteBtn.textContent = 'Paste free Gemini key';
+      pasteBtn.classList.remove('hidden');
+    }
   } else if (cfg.provider === 'openai') {
-    const hasKey = Boolean(cfg.openaiApiKey && cfg.openaiApiKey.trim());
+    const hasKey = hasKeyFor('openai');
     dot.classList.toggle('ready', hasKey);
     badge.textContent = hasKey ? 'OCR: Vision API ✓' : 'OCR: Vision API';
     nameEl.textContent = 'OpenAI-Compatible / OpenRouter';
     subEl.textContent = `${cfg.openaiModel} · ${hasKey ? 'API key saved' : 'Key not set'}`;
+    pageLabel = 'Run AI OCR (Page)';
+    allLabel = 'All Pages';
+    if (hasKey) {
+      note.textContent = `Using ${cfg.openaiModel} at ${cfg.openaiBaseUrl}.`;
+      note.classList.add('ok');
+    } else {
+      note.textContent = 'This provider needs an API key. Add one, or use Free Offline OCR with no setup.';
+      note.classList.add('warn');
+      pasteBtn.textContent = 'Add API key';
+      pasteBtn.classList.remove('hidden');
+    }
   } else {
     dot.classList.add('ready');
-    badge.textContent = 'OCR: Offline ✓';
-    nameEl.textContent = 'Offline Browser OCR (Tesseract.js)';
-    subEl.textContent = 'No API key required · Runs locally';
+    badge.textContent = 'OCR: Free Offline ✓';
+    nameEl.textContent = 'Free Offline OCR (Tesseract.js)';
+    subEl.textContent = 'No API key · nothing leaves your device';
+    pageLabel = 'Run Free Offline OCR (Page)';
+    allLabel = 'All Pages';
+    note.textContent = 'Works right away with no key. Best for neat handwriting and printed text; for messy handwriting or complex tables, try Gemini AI.';
+    note.classList.add('ok');
   }
+
+  $('btn-ocr-page').textContent = pageLabel;
+  $('btn-ocr-all').textContent = allLabel;
+  $('btn-split-ocr-page').textContent = cfg.provider === 'tesseract' ? 'Free Offline OCR' : 'OCR Page';
 }
 
 function openOcrModal() {
@@ -688,14 +750,18 @@ async function runOcrForPages(pagePositions) {
   const doc = getCurrentDoc();
   if (!doc) return;
 
-  if (appState.ocrConfig.provider === 'gemini' && !appState.ocrConfig.geminiApiKey.trim()) {
-    openOcrModal();
-    showToast('Paste your free Gemini API key or switch to Offline Tesseract.js.', 'error');
-    return;
+  // Never block: if the chosen AI provider has no key, run Free Offline OCR instead.
+  if (!hasKeyFor(appState.ocrConfig.provider)) {
+    appState.ocrConfig.provider = 'tesseract';
+    updateOcrProviderBadges();
+    showToast('No API key saved — using Free Offline OCR instead.');
   }
+  const provider = appState.ocrConfig.provider;
+  const isOffline = provider === 'tesseract';
+  const modeName = isOffline ? 'Free Offline OCR' : (provider === 'gemini' ? 'Gemini AI OCR' : 'AI OCR');
 
   setOcrSplit(true);
-  setBusy(true, 'Running Handwriting OCR...', 5, `0 / ${pagePositions.length} pages`);
+  setBusy(true, `Running ${modeName}...`, 3, isOffline ? 'Loading offline OCR model…' : `0 / ${pagePositions.length} pages`);
   const results = [];
 
   try {
@@ -707,16 +773,20 @@ async function runOcrForPages(pagePositions) {
       const key = makePageKey(doc.relPath, pMeta.originalIndex);
       const cleanup = appState.pageOverrides[key]?.cleanup || appState.globalSettings.cleanup;
 
-      setBusy(true, `OCR Page ${pos + 1} of ${doc.pages.length}`, (i / pagePositions.length) * 100, 'Preparing enhanced scan...');
+      const pageLabel = `page ${i + 1}/${pagePositions.length}`;
+      setBusy(true, `${modeName} — ${pageLabel}`, (i / pagePositions.length) * 100, 'Preparing cleaned scan...');
       const { canvas } = await renderPageToCanvas(doc.pdfDoc, pMeta.originalIndex, 2.0, pMeta.rotation);
       const enhanced = enhanceCanvas(canvas, cleanup);
 
-      const md = await runOcrOnCanvas(enhanced, appState.ocrConfig, (status) => {
+      const md = await runOcrOnCanvas(enhanced, { ...appState.ocrConfig, __pageLabel: pageLabel }, (status) => {
         $('ocr-status-line').textContent = status;
-        setBusy(true, `OCR Page ${pos + 1} of ${doc.pages.length}`, ((i + 0.5) / pagePositions.length) * 100, status);
+        const m = status.match(/(\d+)%/);
+        const inner = m ? Number(m[1]) / 100 : 0.5;
+        const frac = status.startsWith('Recognizing') ? (i + inner) / pagePositions.length : (i + 0.05) / pagePositions.length;
+        setBusy(true, `${modeName} — ${pageLabel}`, frac * 100, status);
       });
 
-      results.push(pagePositions.length > 1 ? `<!-- Page ${pos + 1} -->\n${md}` : md);
+      results.push(pagePositions.length > 1 ? `## Page ${pos + 1}\n\n${md}` : md);
       if (i < pagePositions.length - 1) {
         await paceBetweenPages(appState.ocrConfig.provider);
       }
@@ -1175,6 +1245,16 @@ function bindEvents() {
 
   // OCR Modal & Controls
   $('btn-ocr-settings').onclick = openOcrModal;
+  document.querySelectorAll('#ocr-mode-switch .mode-card').forEach(btn => {
+    btn.onclick = () => setOcrProvider(btn.dataset.provider);
+  });
+  $('btn-ocr-paste-key').onclick = () => {
+    openOcrModal();
+    const want = appState.ocrConfig.provider === 'openai' ? 'openai' : 'gemini';
+    $('sel-ocr-provider').value = want;
+    toggleOcrProviderFields(want);
+    setTimeout(() => $(want === 'openai' ? 'txt-openai-key' : 'txt-gemini-key').focus(), 50);
+  };
   $('btn-open-ocr-modal').onclick = openOcrModal;
   $('btn-close-ocr-modal').onclick = () => $('ocr-modal').classList.add('hidden');
   $('ocr-modal').addEventListener('click', (e) => {
@@ -1187,16 +1267,18 @@ function bindEvents() {
   $('btn-clear-gemini-key').onclick = () => {
     $('txt-gemini-key').value = '';
     appState.ocrConfig.geminiApiKey = '';
+    if (appState.ocrConfig.provider === 'gemini') appState.ocrConfig.provider = 'tesseract';
     saveOcrConfig(appState.ocrConfig);
     updateOcrProviderBadges();
-    showToast('Gemini API key cleared from browser.');
+    showToast('Gemini API key cleared — Free Offline OCR is active.');
   };
   $('btn-clear-openai-key').onclick = () => {
     $('txt-openai-key').value = '';
     appState.ocrConfig.openaiApiKey = '';
+    if (appState.ocrConfig.provider === 'openai') appState.ocrConfig.provider = 'tesseract';
     saveOcrConfig(appState.ocrConfig);
     updateOcrProviderBadges();
-    showToast('Vision API key cleared from browser.');
+    showToast('Vision API key cleared — Free Offline OCR is active.');
   };
   $('btn-save-ocr-settings').onclick = () => {
     const provider = $('sel-ocr-provider').value;
@@ -1211,10 +1293,15 @@ function bindEvents() {
       openaiModel: $('txt-openai-model').value.trim() || 'google/gemini-2.5-flash',
       openaiApiKey: $('txt-openai-key').value.trim()
     };
+    appState.ocrConfig.providerChosen = true;
+    // Saving AI settings without a key keeps Free Offline OCR active so OCR still works.
+    if (!hasKeyFor(appState.ocrConfig.provider)) {
+      appState.ocrConfig.provider = 'tesseract';
+    }
     saveOcrConfig(appState.ocrConfig);
     updateOcrProviderBadges();
     $('ocr-modal').classList.add('hidden');
-    showToast('OCR settings saved locally.', 'success');
+    showToast(provider !== appState.ocrConfig.provider ? 'Saved. No key entered, so Free Offline OCR stays active.' : 'OCR settings saved locally.', 'success');
   };
 
   $('btn-toggle-split').onclick = () => setOcrSplit(!appState.ocrSplitOpen);
