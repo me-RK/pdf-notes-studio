@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f766e'/%3E%3Cpath d='M10 7h8l5 5v13a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M12 18l3 3 5-6' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <title>PDF Notes Studio — Cleanup, Watermark &amp; OCR</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <path d="M9 15l2 2 4-4"/>
+            </svg>
+          </span>
+          <div>
+            <span class="brand-title">PDF Notes Studio</span>
+            <span class="brand-sub">Cleanup · Watermark · OCR</span>
+          </div>
+        </div>
+
+        <div class="topbar-divider"></div>
+
+        <button id="btn-open-files" class="btn btn-secondary" title="Open one or more PDF files">
+          Open PDF(s)
+        </button>
+        <button id="btn-open-folder" class="btn btn-secondary" title="Open a folder of PDFs for batch processing">
+          Open Folder
+        </button>
+        <input id="input-files" type="file" accept="application/pdf,.pdf" multiple hidden />
+        <input id="input-folder" type="file" webkitdirectory directory multiple hidden />
+      </div>
+
+      <div id="batch-bar" class="batch-bar hidden">
+        <button id="btn-prev-pdf" class="btn btn-icon" title="Previous PDF">◀</button>
+        <span id="batch-label" class="batch-label">PDF 1 of 1</span>
+        <button id="btn-next-pdf" class="btn btn-icon" title="Next PDF">▶</button>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-ocr-settings" class="btn btn-ghost" title="Configure Gemini / OpenAI / Offline OCR">
+          <span id="ocr-provider-dot" class="status-dot"></span>
+          <span id="ocr-provider-badge">OCR: Gemini</span>
+        </button>
+        <button id="btn-export-pdf" class="btn btn-primary" disabled>Export PDF</button>
+        <button id="btn-export-zip" class="btn btn-secondary" disabled title="Export all loaded PDFs as a ZIP archive with export_log.txt">Batch ZIP</button>
+      </div>
+    </header>
+
+    <!-- Main 3-Column Workspace -->
+    <main class="workspace">
+      <!-- Left Rail: Page Manager -->
+      <aside class="rail-left">
+        <div class="rail-header">
+          <span class="rail-title">Pages <span id="page-count-pill" class="pill">0</span></span>
+          <button id="btn-restore-all" class="btn-link hidden">Restore All</button>
+        </div>
+        <div id="page-list" class="page-list">
+          <div class="rail-empty">Load a PDF to inspect, reorder, rotate, or clean individual pages.</div>
+        </div>
+      </aside>
+
+      <!-- Center Preview / Split OCR Stage -->
+      <section class="stage-center" id="drop-zone">
+        <div class="stage-toolbar">
+          <div class="toolbar-group">
+            <button id="btn-prev-page" class="btn btn-icon" disabled title="Previous Page">◀</button>
+            <span id="page-indicator" class="mono-label">No PDF</span>
+            <button id="btn-next-page" class="btn btn-icon" disabled title="Next Page">▶</button>
+          </div>
+
+          <div class="toolbar-group">
+            <button id="btn-zoom-out" class="btn btn-icon" disabled title="Zoom Out (Ctrl + Wheel)">−</button>
+            <span id="zoom-label" class="mono-label">100%</span>
+            <button id="btn-zoom-in" class="btn btn-icon" disabled title="Zoom In (Ctrl + Wheel)">+</button>
+            <button id="btn-zoom-fit" class="btn btn-sm" disabled title="Fit Page to View">Fit</button>
+          </div>
+
+          <div class="toolbar-group">
+            <label class="toggle-chip" title="Show center crosshair and margin guides">
+              <input id="chk-guides" type="checkbox" checked />
+              <span>Guides</span>
+            </label>
+            <label class="toggle-chip" title="Hold or toggle to compare original raw scan vs processed page">
+              <input id="chk-before-after" type="checkbox" />
+              <span>Original</span>
+            </label>
+            <label class="toggle-chip accent-chip" title="Side-by-side Original Scan &amp; Markdown OCR Editor">
+              <input id="chk-ocr-split" type="checkbox" />
+              <span>OCR Split</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Empty Dropzone State -->
+        <div id="empty-state" class="empty-state">
+          <div class="empty-card">
+            <div class="empty-icon">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <h2>Drop your PDFs or handwritten notes here</h2>
+            <p>Normalize mixed Adobe Scan page sizes to crisp A4, clean paper shadows, add vector watermarks, and run AI or offline OCR into a clean typeset PDF — all locally in your browser.</p>
+            <div class="empty-actions">
+              <button id="btn-empty-open" class="btn btn-primary">Choose PDF File(s)</button>
+              <button id="btn-empty-folder" class="btn btn-secondary">Choose Folder (Batch)</button>
+            </div>
+            <div class="empty-meta">100% client-side · Works offline · Zero server uploads</div>
+          </div>
+        </div>
+
+        <!-- Canvas Viewport (and optional Side-by-Side OCR Editor) -->
+        <div id="stage-body" class="stage-body hidden">
+          <div id="canvas-viewport" class="canvas-viewport">
+            <div class="canvas-frame">
+              <canvas id="preview-canvas"></canvas>
+              <div id="page-dim-badge" class="page-dim-badge"></div>
+            </div>
+          </div>
+
+          <div id="ocr-split-pane" class="ocr-split-pane hidden">
+            <div class="ocr-pane-header">
+              <div class="segmented" id="ocr-view-tabs">
+                <button data-view="edit" class="seg-btn active">Markdown</button>
+                <button data-view="preview" class="seg-btn">Preview</button>
+              </div>
+              <div class="ocr-pane-actions">
+                <button id="btn-split-ocr-page" class="btn btn-sm btn-primary">OCR Page</button>
+                <button id="btn-split-ocr-all" class="btn btn-sm btn-secondary">OCR All</button>
+                <button id="btn-split-copy" class="btn btn-sm btn-ghost">Copy</button>
+                <button id="btn-split-export" class="btn btn-sm btn-secondary">Clean PDF</button>
+              </div>
+            </div>
+            <textarea id="ocr-markdown-editor" class="md-editor" spellcheck="true" placeholder="Run OCR on this page or type Markdown here...&#10;&#10;# Topic Title&#10;- Key point → explanation&#10;&#10;| Column A | Column B |&#10;| --- | --- |&#10;| Value 1 | Value 2 |"></textarea>
+            <div id="ocr-markdown-preview" class="md-preview hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Inspector Panel -->
+      <aside class="inspector-right">
+        <div class="inspector-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="cleanup" role="tab">Cleanup &amp; Size</button>
+          <button class="tab-btn" data-tab="watermark" role="tab">Watermark</button>
+          <button class="tab-btn" data-tab="ocr" role="tab">OCR &amp; PDF</button>
+        </div>
+
+        <!-- TAB 1: Cleanup & Size -->
+        <div id="tab-cleanup" class="tab-panel active">
+          <div class="panel-section">
+            <div class="section-title">Page Normalization</div>
+            <label class="field">
+              <span>Output Page Size</span>
+              <select id="sel-page-size">
+                <option value="a4_portrait">A4 Portrait (210 × 297 mm)</option>
+                <option value="a4_landscape">A4 Landscape (297 × 210 mm)</option>
+                <option value="a4_auto">Auto-Orient A4 (Match Page)</option>
+                <option value="letter_portrait">US Letter (8.5 × 11 in)</option>
+                <option value="original">Keep Original Size</option>
+              </select>
+            </label>
+            <label class="field">
+              <div class="field-row">
+                <span>Page Margins (mm)</span>
+                <span id="val-margin-mm" class="mono-val">10 mm</span>
+              </div>
+              <input id="rng-margin-mm" type="range" min="0" max="30" step="1" value="10" />
+            </label>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-title">Scan Enhancement</div>
+            <div class="preset-grid" id="enhance-presets">
+              <button class="chip-btn" data-preset="original">Original</button>
+              <button class="chip-btn active" data-preset="clean_notes">Clean Notes</button>
+              <button class="chip-btn" data-preset="crisp_bw">Crisp B&amp;W</button>
+              <button class="chip-btn" data-preset="blue_ink">Blue Ink Boost</button>
+            </div>
+
+            <label class="field">
+              <div class="field-row">
+                <span>Brightness</span>
+                <span id="val-brightness" class="mono-val">8</span>
+              </div>
+              <input id="rng-brightness" type="range" min="-50" max="50" step="1" value="8" />
+            </label>
+
+            <label class="field">
+              <div class="field-row">
+                <span>Contrast</span>
+                <span id="val-contrast" class="mono-val">26</span>
+              </div>
+              <input id="rng-contrast" type="range" min="-40" max="80" step="1" value="26" />
+            </label>
+
+            <label class="field">
+              <div class="field-row">
+                <span>Paper Whiten Threshold</span>
+                <span id="val-whiten" class="mono-val">205</span>
+              </div>
+              <input id="rng-whiten" type="range" min="0" max="245" step="5" value="205" />
+              <span class="field-hint">0 = Off · Higher values whiten light shadows &amp; paper grain</span>
+            </label>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-title">Crop Margins (% to Trim Curled Edges)</div>
+            <div class="grid-2">
+              <label class="field compact">
+                <span>Top %</span>
+                <input id="num-crop-top" type="number" min="0" max="25" step="0.5" value="0" />
+              </label>
+              <label class="field compact">
+                <span>Bottom %</span>
+                <input id="num-crop-bottom" type="number" min="0" max="25" step="0.5" value="0" />
+              </label>
+              <label class="field compact">
+                <span>Left %</span>
+                <input id="num-crop-left" type="number" min="0" max="25" step="0.5" value="0" />
+              </label>
+              <label class="field compact">
+                <span>Right %</span>
+                <input id="num-crop-right" type="number" min="0" max="25" step="0.5" value="0" />
+              </label>
+            </div>
+          </div>
+
+          <div class="panel-section">
+            <div class="btn-row">
+              <button id="btn-apply-cleanup-all" class="btn btn-secondary btn-sm">Apply to All Pages</button>
+              <button id="btn-reset-cleanup" class="btn btn-ghost btn-sm">Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Watermark Studio -->
+        <div id="tab-watermark" class="tab-panel">
+          <div class="panel-section">
+            <div class="section-title">Quick Styles</div>
+            <div class="preset-grid" id="quick-wm-presets">
+              <button class="chip-btn" data-qwm="diagonal_center">Diagonal Center</button>
+              <button class="chip-btn" data-qwm="tiled_protection">Tiled Grid</button>
+              <button class="chip-btn" data-qwm="subtle_footer">Subtle Footer</button>
+              <button class="chip-btn" data-qwm="corner_stamp">Corner Stamp</button>
+            </div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-title">Active Watermarks (Both Can Run Together)</div>
+            <div class="toggle-pair">
+              <label class="check-row">
+                <input id="chk-text-wm" type="checkbox" checked />
+                <span>Text Watermark</span>
+              </label>
+              <label class="check-row">
+                <input id="chk-img-wm" type="checkbox" />
+                <span>Image Watermark</span>
+              </label>
+            </div>
+
+            <div class="segmented" id="wm-subtabs" style="margin-top:10px;">
+              <button data-sub="text" class="seg-btn active">Text Settings</button>
+              <button data-sub="image" class="seg-btn">Image Settings</button>
+            </div>
+          </div>
+
+          <!-- Text Watermark Controls -->
+          <div id="wm-sub-text" class="wm-subpanel">
+            <div class="panel-section">
+              <label class="field">
+                <span>Watermark Text (multi-line supported)</span>
+                <textarea id="txt-wm-content" rows="2" placeholder="Enter watermark text...">CONFIDENTIAL</textarea>
+              </label>
+
+              <div class="grid-2">
+                <label class="field">
+                  <span>Font</span>
+                  <select id="sel-wm-font">
+                    <option value="Helvetica">Helvetica</option>
+                    <option value="Times">Times</option>
+                    <option value="Courier">Courier</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Color</span>
+                  <div class="color-row">
+                    <input id="clr-wm-text" type="color" value="#0F766E" />
+                    <input id="txt-wm-color" type="text" value="#0F766E" class="mono-input" />
+                  </div>
+                </label>
+              </div>
+
+              <div class="toggle-pair">
+                <label class="check-row"><input id="chk-wm-bold" type="checkbox" checked /><span>Bold</span></label>
+                <label class="check-row"><input id="chk-wm-italic" type="checkbox" /><span>Italic</span></label>
+              </div>
+
+              <label class="field">
+                <div class="field-row">
+                  <span>Opacity</span>
+                  <input id="num-wm-opacity" type="number" min="0.05" max="1" step="0.05" value="0.22" class="mini-num" />
+                </div>
+                <input id="rng-wm-opacity" type="range" min="0.05" max="1" step="0.01" value="0.22" />
+              </label>
+
+              <label class="field">
+                <div class="field-row">
+                  <span>Rotation (°)</span>
+                  <input id="num-wm-rot" type="number" min="-180" max="180" step="1" value="-38" class="mini-num" />
+                </div>
+                <input id="rng-wm-rot" type="range" min="-180" max="180" step="1" value="-38" />
+              </label>
+            </div>
+
+            <div class="panel-section">
+              <div class="section-title">Position &amp; Layout</div>
+              <div class="segmented" id="txt-pos-mode">
+                <button data-mode="relative" class="seg-btn active">9-Point</button>
+                <button data-mode="manual" class="seg-btn">Manual X/Y</button>
+                <button data-mode="tiled" class="seg-btn">Tiled</button>
+              </div>
+
+              <div id="txt-pos-relative" class="pos-box">
+                <div class="align-grid" id="txt-align-grid">
+                  <button data-align="top-left" title="Top Left">↖</button>
+                  <button data-align="top-center" title="Top Center">↑</button>
+                  <button data-align="top-right" title="Top Right">↗</button>
+                  <button data-align="middle-left" title="Middle Left">←</button>
+                  <button data-align="center" class="active" title="Center">●</button>
+                  <button data-align="middle-right" title="Middle Right">→</button>
+                  <button data-align="bottom-left" title="Bottom Left">↙</button>
+                  <button data-align="bottom-center" title="Bottom Center">↓</button>
+                  <button data-align="bottom-right" title="Bottom Right">↘</button>
+                </div>
+                <label class="field">
+                  <div class="field-row"><span>Edge Padding (pt)</span><span id="val-txt-edge" class="mono-val">28</span></div>
+                  <input id="rng-txt-edge" type="range" min="0" max="100" step="2" value="28" />
+                </label>
+              </div>
+
+              <div id="txt-pos-manual" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>X Offset (−1 to 1)</span><input id="num-txt-x" type="number" min="-1" max="1" step="0.05" value="0" class="mini-num" /></div>
+                  <input id="rng-txt-x" type="range" min="-1" max="1" step="0.02" value="0" />
+                </label>
+                <label class="field">
+                  <div class="field-row"><span>Y Offset (−1 to 1)</span><input id="num-txt-y" type="number" min="-1" max="1" step="0.05" value="0" class="mini-num" /></div>
+                  <input id="rng-txt-y" type="range" min="-1" max="1" step="0.02" value="0" />
+                </label>
+              </div>
+
+              <div id="txt-pos-tiled" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>Horizontal Spacing (pt)</span><span id="val-txt-tx" class="mono-val">220</span></div>
+                  <input id="rng-txt-tx" type="range" min="80" max="450" step="10" value="220" />
+                </label>
+                <label class="field">
+                  <div class="field-row"><span>Vertical Spacing (pt)</span><span id="val-txt-ty" class="mono-val">160</span></div>
+                  <input id="rng-txt-ty" type="range" min="70" max="400" step="10" value="160" />
+                </label>
+              </div>
+            </div>
+
+            <div class="panel-section">
+              <div class="section-title">Scaling</div>
+              <div class="segmented" id="txt-scale-mode">
+                <button data-mode="relative" class="seg-btn active">Relative %</button>
+                <button data-mode="fixed" class="seg-btn">Fixed pt</button>
+                <button data-mode="adaptive" class="seg-btn">Adaptive</button>
+              </div>
+
+              <div id="txt-scale-relative" class="pos-box">
+                <label class="field">
+                  <div class="field-row"><span>Scale (% of page)</span><input id="num-txt-rel" type="number" min="1" max="100" step="0.5" value="8.5" class="mini-num" /></div>
+                  <input id="rng-txt-rel" type="range" min="1" max="40" step="0.5" value="8.5" />
+                </label>
+              </div>
+
+              <div id="txt-scale-fixed" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>Font Size (pt)</span><input id="num-txt-size" type="number" min="8" max="200" step="1" value="48" class="mini-num" /></div>
+                  <input id="rng-txt-size" type="range" min="8" max="200" step="1" value="48" />
+                </label>
+              </div>
+
+              <div id="txt-scale-adaptive" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>Auto-Fit Padding (%)</span><span id="val-txt-apad" class="mono-val">12%</span></div>
+                  <input id="rng-txt-apad" type="range" min="1" max="30" step="1" value="12" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Image Watermark Controls -->
+          <div id="wm-sub-image" class="wm-subpanel hidden">
+            <div class="panel-section">
+              <div class="btn-row">
+                <button id="btn-upload-logo" class="btn btn-secondary btn-sm">Upload Logo (PNG/JPG/WebP)</button>
+                <button id="btn-clear-logo" class="btn btn-ghost btn-sm">Clear</button>
+              </div>
+              <input id="input-logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+              <div id="logo-preview-row" class="logo-preview-row hidden">
+                <img id="logo-thumb" alt="Watermark logo preview" />
+                <span id="logo-name" class="mono-label"></span>
+              </div>
+
+              <label class="field">
+                <div class="field-row">
+                  <span>Opacity</span>
+                  <input id="num-img-opacity" type="number" min="0.05" max="1" step="0.05" value="0.35" class="mini-num" />
+                </div>
+                <input id="rng-img-opacity" type="range" min="0.05" max="1" step="0.01" value="0.35" />
+              </label>
+
+              <label class="field">
+                <div class="field-row">
+                  <span>Rotation (°)</span>
+                  <input id="num-img-rot" type="number" min="-180" max="180" step="1" value="0" class="mini-num" />
+                </div>
+                <input id="rng-img-rot" type="range" min="-180" max="180" step="1" value="0" />
+              </label>
+            </div>
+
+            <div class="panel-section">
+              <div class="section-title">Image Position</div>
+              <div class="segmented" id="img-pos-mode">
+                <button data-mode="relative" class="seg-btn active">9-Point</button>
+                <button data-mode="manual" class="seg-btn">Manual X/Y</button>
+                <button data-mode="tiled" class="seg-btn">Tiled</button>
+              </div>
+
+              <div id="img-pos-relative" class="pos-box">
+                <div class="align-grid" id="img-align-grid">
+                  <button data-align="top-left">↖</button>
+                  <button data-align="top-center">↑</button>
+                  <button data-align="top-right">↗</button>
+                  <button data-align="middle-left">←</button>
+                  <button data-align="center">●</button>
+                  <button data-align="middle-right">→</button>
+                  <button data-align="bottom-left">↙</button>
+                  <button data-align="bottom-center">↓</button>
+                  <button data-align="bottom-right" class="active">↘</button>
+                </div>
+                <label class="field">
+                  <div class="field-row"><span>Edge Padding (pt)</span><span id="val-img-edge" class="mono-val">24</span></div>
+                  <input id="rng-img-edge" type="range" min="0" max="100" step="2" value="24" />
+                </label>
+              </div>
+
+              <div id="img-pos-manual" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>X Offset</span><input id="num-img-x" type="number" min="-1" max="1" step="0.05" value="0" class="mini-num" /></div>
+                  <input id="rng-img-x" type="range" min="-1" max="1" step="0.02" value="0" />
+                </label>
+                <label class="field">
+                  <div class="field-row"><span>Y Offset</span><input id="num-img-y" type="number" min="-1" max="1" step="0.05" value="0" class="mini-num" /></div>
+                  <input id="rng-img-y" type="range" min="-1" max="1" step="0.02" value="0" />
+                </label>
+              </div>
+
+              <div id="img-pos-tiled" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>Horizontal Spacing (pt)</span><span id="val-img-tx" class="mono-val">240</span></div>
+                  <input id="rng-img-tx" type="range" min="80" max="500" step="10" value="240" />
+                </label>
+                <label class="field">
+                  <div class="field-row"><span>Vertical Spacing (pt)</span><span id="val-img-ty" class="mono-val">200</span></div>
+                  <input id="rng-img-ty" type="range" min="80" max="500" step="10" value="200" />
+                </label>
+              </div>
+            </div>
+
+            <div class="panel-section">
+              <div class="section-title">Image Scaling</div>
+              <div class="segmented" id="img-scale-mode">
+                <button data-mode="relative" class="seg-btn active">Relative</button>
+                <button data-mode="fixed" class="seg-btn">Fixed Width</button>
+                <button data-mode="adaptive" class="seg-btn">Adaptive</button>
+              </div>
+
+              <div id="img-scale-relative" class="pos-box">
+                <label class="field">
+                  <div class="field-row"><span>Scale Multiplier</span><input id="num-img-rel" type="number" min="0.02" max="2" step="0.02" value="0.22" class="mini-num" /></div>
+                  <input id="rng-img-rel" type="range" min="0.02" max="1.2" step="0.02" value="0.22" />
+                </label>
+              </div>
+
+              <div id="img-scale-fixed" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>Fixed Width (pt)</span><input id="num-img-width" type="number" min="10" max="1000" step="5" value="160" class="mini-num" /></div>
+                  <input id="rng-img-width" type="range" min="10" max="600" step="5" value="160" />
+                </label>
+              </div>
+
+              <div id="img-scale-adaptive" class="pos-box hidden">
+                <label class="field">
+                  <div class="field-row"><span>Auto-Fit Padding (%)</span><span id="val-img-apad" class="mono-val">12%</span></div>
+                  <input id="rng-img-apad" type="range" min="1" max="30" step="1" value="12" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Per-Page Overrides & Saved Presets -->
+          <div class="panel-section">
+            <div class="section-title">Per-Page Override</div>
+            <div id="override-status" class="override-status">Using global settings</div>
+            <div class="btn-row">
+              <button id="btn-save-override" class="btn btn-secondary btn-sm">Save for Page</button>
+              <button id="btn-clear-override" class="btn btn-ghost btn-sm">Use Global</button>
+            </div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-title">Saved Presets</div>
+            <div class="inline-form">
+              <input id="txt-preset-name" type="text" placeholder="Preset name (e.g. EmptyCore Notes)" />
+              <button id="btn-save-preset" class="btn btn-secondary btn-sm">Save</button>
+            </div>
+            <div class="inline-form" style="margin-top:8px;">
+              <select id="sel-saved-presets">
+                <option value="">No saved presets</option>
+              </select>
+              <button id="btn-load-preset" class="btn btn-secondary btn-sm">Load</button>
+              <button id="btn-delete-preset" class="btn btn-ghost btn-sm">Del</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: OCR & Clean PDF -->
+        <div id="tab-ocr" class="tab-panel">
+          <div class="panel-section">
+            <div class="section-title">Handwriting OCR Engine</div>
+            <div class="ocr-summary-card">
+              <div>
+                <div id="ocr-engine-name" class="ocr-engine-name">Google Gemini (Free Tier)</div>
+                <div id="ocr-engine-sub" class="field-hint">gemini-3.5-flash-lite · Key not set</div>
+              </div>
+              <button id="btn-open-ocr-modal" class="btn btn-secondary btn-sm">Configure</button>
+            </div>
+
+            <div class="btn-row" style="margin-top:10px;">
+              <button id="btn-ocr-page" class="btn btn-primary btn-sm" disabled>OCR Current Page</button>
+              <button id="btn-ocr-all" class="btn btn-secondary btn-sm" disabled>OCR All Pages</button>
+            </div>
+            <button id="btn-toggle-split" class="btn btn-ghost btn-sm" style="width:100%; margin-top:6px;">
+              Open Side-by-Side Editor
+            </button>
+            <div id="ocr-status-line" class="field-hint" style="margin-top:6px;"></div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-title">Clean Typeset PDF Options</div>
+            <label class="field">
+              <span>Document Header Title</span>
+              <input id="txt-ocr-doc-title" type="text" value="Clean Study Notes" placeholder="Header title on every page" />
+            </label>
+            <label class="check-row" style="margin-top:6px;">
+              <input id="chk-ocr-append-scans" type="checkbox" />
+              <span>Append original page scans as reference</span>
+            </label>
+            <label class="check-row" style="margin-top:6px;">
+              <input id="chk-ocr-apply-wm" type="checkbox" checked />
+              <span>Stamp active watermark on Clean PDF</span>
+            </label>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-title">Export OCR Result</div>
+            <button id="btn-export-clean-pdf" class="btn btn-primary" style="width:100%;">Export Clean A4 PDF</button>
+            <div class="btn-row" style="margin-top:8px;">
+              <button id="btn-copy-md" class="btn btn-secondary btn-sm">Copy Markdown</button>
+              <button id="btn-download-md" class="btn btn-secondary btn-sm">Download .md</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- OCR Settings Modal -->
+  <div id="ocr-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ocr-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="ocr-modal-title">OCR Engine Settings</h3>
+        <button id="btn-close-ocr-modal" class="btn btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>OCR Provider</span>
+          <select id="sel-ocr-provider">
+            <option value="gemini">Google Gemini Vision (Free Tier — Best for Handwriting)</option>
+            <option value="openai">OpenAI-Compatible / OpenRouter Vision API</option>
+            <option value="tesseract">Offline Browser OCR (Tesseract.js — No API Key)</option>
+          </select>
+        </label>
+
+        <!-- Gemini Fields -->
+        <div id="ocr-fields-gemini" class="provider-fields">
+          <div class="info-banner">
+            Get a free API key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>. Great accuracy on handwritten notes, tables &amp; medical terms.
+          </div>
+          <label class="field">
+            <span>Gemini Model</span>
+            <select id="sel-gemini-model">
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Default · High Free Quota)</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash (Best Accuracy)</option>
+              <option value="gemini-helium">gemini-helium</option>
+              <option value="__custom__">Custom Model ID...</option>
+            </select>
+          </label>
+          <label id="field-gemini-custom" class="field hidden">
+            <span>Custom Model Name</span>
+            <input id="txt-gemini-custom" type="text" placeholder="e.g. gemini-2.5-flash" />
+          </label>
+          <label class="field">
+            <span>Gemini API Key</span>
+            <div class="inline-form">
+              <input id="txt-gemini-key" type="password" autocomplete="off" placeholder="AIza..." />
+              <button id="btn-clear-gemini-key" class="btn btn-ghost btn-sm" type="button">Clear Key</button>
+            </div>
+          </label>
+        </div>
+
+        <!-- OpenAI-Compatible Fields -->
+        <div id="ocr-fields-openai" class="provider-fields hidden">
+          <label class="field">
+            <span>API Base URL</span>
+            <input id="txt-openai-url" type="text" placeholder="https://openrouter.ai/api/v1" />
+          </label>
+          <label class="field">
+            <span>Vision Model Name</span>
+            <input id="txt-openai-model" type="text" placeholder="google/gemini-2.5-flash" />
+          </label>
+          <label class="field">
+            <span>API Key</span>
+            <div class="inline-form">
+              <input id="txt-openai-key" type="password" autocomplete="off" placeholder="sk-..." />
+              <button id="btn-clear-openai-key" class="btn btn-ghost btn-sm" type="button">Clear Key</button>
+            </div>
+          </label>
+        </div>
+
+        <!-- Offline Tesseract Fields -->
+        <div id="ocr-fields-tesseract" class="provider-fields hidden">
+          <div class="info-banner">
+            Runs 100% offline in your browser via WebAssembly (lazy-loaded on first run). Best for printed text or very neat handwriting; use Gemini for complex tables and cursive notes.
+          </div>
+        </div>
+
+        <p class="privacy-note">
+          Privacy: API keys are saved only in your browser's <code>localStorage</code> and sent directly from your browser to the chosen provider. Nothing is stored on any external server.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-save-ocr-settings" class="btn btn-primary">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Busy Progress Overlay -->
+  <div id="busy-overlay" class="busy-overlay hidden">
+    <div class="busy-card">
+      <div class="spinner"></div>
+      <div id="busy-title" class="busy-title">Processing...</div>
+      <div class="progress-track"><div id="busy-bar" class="progress-fill"></div></div>
+      <div id="busy-sub" class="busy-sub"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-root" class="toast-root"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
