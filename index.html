@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="PDF Notes" />
+  <meta name="description" content="Clean up handwritten PDF scans, normalize pages, add watermarks, and run free offline or AI OCR into a clean PDF." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f766e'/%3E%3Cpath d='M10 7h8l5 5v13a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M12 18l3 3 5-6' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <title>PDF Notes Studio — Cleanup, Watermark &amp; OCR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -23,7 +31,7 @@
             </svg>
           </span>
           <div>
-            <span class="brand-title">PDF Notes Studio</span>
+            <span class="brand-title"><span class="brand-title-full">PDF Notes Studio</span><span class="brand-title-short">PDF Notes</span></span>
             <span class="brand-sub">Cleanup · Watermark · OCR</span>
           </div>
         </div>
@@ -47,6 +55,11 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btn-mobile-add" class="btn btn-secondary mobile-only" title="Add PDF files">+ PDF</button>
+        <button id="btn-install" class="btn btn-install hidden" title="Install PDF Notes Studio as an app">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+          <span>Install</span>
+        </button>
         <button id="btn-ocr-settings" class="btn btn-ghost" title="Configure Gemini / OpenAI / Offline OCR">
           <span id="ocr-provider-dot" class="status-dot"></span>
           <span id="ocr-provider-badge">OCR: Gemini</span>
@@ -63,6 +76,13 @@
         <div class="rail-header">
           <span class="rail-title">Pages <span id="page-count-pill" class="pill">0</span></span>
           <button id="btn-restore-all" class="btn-link hidden">Restore All</button>
+        </div>
+        <div class="mobile-pages-tools mobile-only">
+          <div id="mobile-batch-slot" class="mobile-batch-slot"></div>
+          <div class="btn-row">
+            <button id="btn-mobile-add-pages" class="btn btn-secondary btn-sm">+ Add PDF(s)</button>
+            <button id="btn-mobile-folder" class="btn btn-secondary btn-sm">Open Folder</button>
+          </div>
         </div>
         <div id="page-list" class="page-list">
           <div class="rail-empty">Load a PDF to inspect, reorder, rotate, or clean individual pages.</div>
@@ -122,7 +142,12 @@
         </div>
 
         <!-- Canvas Viewport (and optional Side-by-Side OCR Editor) -->
-        <div id="stage-body" class="stage-body hidden">
+        <div id="stage-body" class="stage-body hidden" data-mpane="scan">
+          <div class="segmented mobile-ocr-pane-tabs mobile-only" id="mobile-ocr-pane-tabs">
+            <button type="button" class="seg-btn active" data-mpane="scan">Original Scan</button>
+            <button type="button" class="seg-btn" data-mpane="edit">Edit Text</button>
+            <button type="button" class="seg-btn" data-mpane="preview">Formatted Preview</button>
+          </div>
           <div id="canvas-viewport" class="canvas-viewport">
             <div class="canvas-frame">
               <canvas id="preview-canvas"></canvas>
@@ -608,7 +633,60 @@
           </div>
         </div>
       </aside>
+
+      <!-- Mobile-only Export view -->
+      <section id="mobile-export" class="mobile-export">
+        <h2>Export</h2>
+        <p class="field-hint">Download your cleaned, normalized and watermarked notes.</p>
+        <button id="btn-m-export-pdf" class="export-card" disabled>
+          <span class="export-title">Export Current PDF</span>
+          <span class="export-sub">Normalized + enhanced + watermarked</span>
+        </button>
+        <button id="btn-m-export-zip" class="export-card" disabled>
+          <span class="export-title">Export Batch ZIP</span>
+          <span class="export-sub">All loaded PDFs + export_log.txt</span>
+        </button>
+        <button id="btn-m-export-clean" class="export-card">
+          <span class="export-title">Export Clean OCR PDF</span>
+          <span class="export-sub">Typeset A4 from the OCR text</span>
+        </button>
+        <div class="btn-row" style="margin-top:4px;">
+          <button id="btn-m-copy-md" class="btn btn-secondary">Copy Markdown</button>
+          <button id="btn-m-download-md" class="btn btn-secondary">Download .md</button>
+        </div>
+        <div class="install-card" id="mobile-install-card">
+          <div>
+            <div class="export-title">Install PDF Notes Studio</div>
+            <div class="export-sub">Add it to your home screen and open it like an app.</div>
+          </div>
+          <button id="btn-install-mobile" class="btn btn-primary btn-install">Install App</button>
+        </div>
+      </section>
     </main>
+
+    <!-- Mobile bottom navigation -->
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Main sections">
+      <button type="button" class="mnav-btn active" data-mview="preview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>Preview</span>
+      </button>
+      <button type="button" class="mnav-btn" data-mview="pages">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        <span>Pages</span>
+      </button>
+      <button type="button" class="mnav-btn" data-mview="edit">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></svg>
+        <span>Edit</span>
+      </button>
+      <button type="button" class="mnav-btn" data-mview="ocr">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3"/><path d="M17 4h3v3"/><path d="M20 17v3h-3"/><path d="M7 20H4v-3"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+        <span>OCR</span>
+      </button>
+      <button type="button" class="mnav-btn" data-mview="export">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+        <span>Export</span>
+      </button>
+    </nav>
   </div>
 
   <!-- OCR Settings Modal -->
@@ -687,6 +765,31 @@
       </div>
       <div class="modal-footer">
         <button id="btn-save-ocr-settings" class="btn btn-primary">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Install guide modal (iOS Safari / browsers without install prompt) -->
+  <div id="install-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="install-modal-title">Install PDF Notes Studio</h3>
+        <button id="btn-close-install-modal" class="btn btn-icon" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="install-guide-ios">
+          <p class="install-step"><span>1</span> Tap the <strong>Share</strong> button <svg class="inline-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/></svg> in Safari's toolbar.</p>
+          <p class="install-step"><span>2</span> Scroll down and tap <strong>Add to Home Screen</strong>.</p>
+          <p class="install-step"><span>3</span> Tap <strong>Add</strong>. The app icon appears on your home screen.</p>
+        </div>
+        <div id="install-guide-other" class="hidden">
+          <p class="install-step"><span>1</span> Open your browser's menu (⋮ or ⋯).</p>
+          <p class="install-step"><span>2</span> Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+        </div>
+        <p class="privacy-note">Once installed, it opens full screen like a regular app, and the core tools keep working offline.</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-install-done" class="btn btn-primary">Got it</button>
       </div>
     </div>
   </div>

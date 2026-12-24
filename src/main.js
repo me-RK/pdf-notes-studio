@@ -1,4 +1,5 @@
 import './styles.css';
+import { initMobileLayout, initInstall, registerServiceWorker, setOcrOpenClass, isMobileLayout } from './mobile.js';
 import {
   ENHANCE_PRESETS,
   QUICK_WATERMARK_PRESETS,
@@ -624,6 +625,7 @@ function setOcrProvider(provider, { openSettingsIfMissingKey = true } = {}) {
 
 function updateOcrProviderBadges() {
   const cfg = appState.ocrConfig;
+  const narrow = window.innerWidth <= 380;
   const dot = $('ocr-provider-dot');
   const badge = $('ocr-provider-badge');
   const nameEl = $('ocr-engine-name');
@@ -646,7 +648,7 @@ function updateOcrProviderBadges() {
   if (cfg.provider === 'gemini') {
     const model = cfg.geminiCustomModel || cfg.geminiModel;
     dot.classList.toggle('ready', geminiKey);
-    badge.textContent = geminiKey ? 'OCR: Gemini ✓' : 'OCR: Gemini';
+    badge.textContent = narrow ? (geminiKey ? 'Gemini ✓' : 'Gemini') : (geminiKey ? 'OCR: Gemini ✓' : 'OCR: Gemini');
     nameEl.textContent = 'Google Gemini (Free Tier)';
     subEl.textContent = `${model} · ${geminiKey ? 'API key saved' : 'Key not set'}`;
     pageLabel = 'Run Gemini OCR (Page)';
@@ -663,7 +665,7 @@ function updateOcrProviderBadges() {
   } else if (cfg.provider === 'openai') {
     const hasKey = hasKeyFor('openai');
     dot.classList.toggle('ready', hasKey);
-    badge.textContent = hasKey ? 'OCR: Vision API ✓' : 'OCR: Vision API';
+    badge.textContent = narrow ? (hasKey ? 'AI API ✓' : 'AI API') : (hasKey ? 'OCR: Vision API ✓' : 'OCR: Vision API');
     nameEl.textContent = 'OpenAI-Compatible / OpenRouter';
     subEl.textContent = `${cfg.openaiModel} · ${hasKey ? 'API key saved' : 'Key not set'}`;
     pageLabel = 'Run AI OCR (Page)';
@@ -679,7 +681,7 @@ function updateOcrProviderBadges() {
     }
   } else {
     dot.classList.add('ready');
-    badge.textContent = 'OCR: Free Offline ✓';
+    badge.textContent = narrow ? 'Offline ✓' : 'OCR: Free Offline ✓';
     nameEl.textContent = 'Free Offline OCR (Tesseract.js)';
     subEl.textContent = 'No API key · nothing leaves your device';
     pageLabel = 'Run Free Offline OCR (Page)';
@@ -733,10 +735,11 @@ function syncOcrEditorForDoc() {
   }
 }
 
-function setOcrSplit(open) {
+let setOcrSplit = function (open) {
   appState.ocrSplitOpen = open;
   $('chk-ocr-split').checked = open;
   $('ocr-split-pane').classList.toggle('hidden', !open);
+  setOcrOpenClass(open);
   $('btn-toggle-split').textContent = open ? 'Close Side-by-Side Editor' : 'Open Side-by-Side Editor';
   if (getCurrentDoc()) {
     setTimeout(fitZoom, 60);
@@ -1390,6 +1393,21 @@ window.__pdfNotesStudio = {
 
 // Bootstrap
 bindEvents();
+window.__pnsRenderMd = renderMarkdownToHtml;
+const mobileLayout = initMobileLayout({
+  onViewChange: () => {
+    if (getCurrentDoc()) setTimeout(fitZoom, 60);
+  }
+});
+initInstall(showToast);
+registerServiceWorker();
+window.addEventListener('resize', () => updateOcrProviderBadges());
+// On phones, opening the OCR editor switches to the Preview pane showing the editor
+const _setOcrSplitOrig = setOcrSplit;
+setOcrSplit = function (open) {
+  _setOcrSplitOrig(open);
+  if (open && isMobileLayout()) mobileLayout.showEditorPane('edit');
+};
 syncControlsFromActiveSettings();
 refreshSavedPresetsSelect();
 updateOcrProviderBadges();
