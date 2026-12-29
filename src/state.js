@@ -74,7 +74,7 @@ export function createDefaultCleanup() {
 
 export function createDefaultTextWatermark() {
   return {
-    enabled: true,
+    enabled: false, // new users start with no watermark; saved settings keep their own choice
     text: 'CONFIDENTIAL',
     fontFamily: 'Helvetica',
     bold: true,

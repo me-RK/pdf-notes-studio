@@ -16,7 +16,7 @@ import {
 import {
   loadPdfFromFile,
   renderPageToCanvas,
-  renderThumbnail,
+  renderThumbnail, loadImageAsPdf, isImageFile,
   getTargetPageSizePt,
   mmToPt
 } from './pdfEngine.js';
@@ -25,6 +25,11 @@ import { drawWatermarksOnPreviewCanvas } from './watermarkRenderer.js';
 import { exportSinglePdf, exportBatchZip } from './pdfExporter.js';
 import { runOcrOnCanvas, paceBetweenPages } from './ocrEngine.js';
 import { renderMarkdownToHtml, generateCleanOcrPdf } from './markdownPdf.js';
+import {
+  createDefaultFooter, createDefaultCover, createDefaultExportOptions,
+  drawFooterOnCanvas, drawCoverOnCanvas, loadImageEl, coverPageSize
+} from './shareExtras.js';
+import { initShareUI, drawCoverPreview } from './shareUI.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -41,8 +46,14 @@ const appState = {
   globalSettings: {
     cleanup: createDefaultCleanup(),
     textWatermark: createDefaultTextWatermark(),
-    imageWatermark: createDefaultImageWatermark()
+    imageWatermark: createDefaultImageWatermark(),
+    footer: createDefaultFooter(),
+    cover: createDefaultCover()
   },
+  exportOptions: createDefaultExportOptions(),
+  sourceDocs: [],
+  combined: false,
+  viewingCover: false,
   // Per-page overrides keyed by makePageKey(relPath, originalIndex)
   pageOverrides: {},
   // Cached raw rendered page canvas for fast live slider updates
@@ -130,7 +141,7 @@ function getCurrentPageKey() {
   const doc = getCurrentDoc();
   const page = getCurrentPageMeta();
   if (!doc || !page) return null;
-  return makePageKey(doc.relPath, page.originalIndex);
+  return makePageKey(page.sourceKey || doc.relPath, page.originalIndex);
 }
 
 function getActiveSettings() {
@@ -164,6 +175,14 @@ function setBusy(active, title = 'Processing...', pct = 0, sub = '') {
   $('busy-sub').textContent = sub;
 }
 
+function exportOpts() {
+  return { flatten: Boolean(appState.exportOptions?.flatten) };
+}
+
+function batchDocs() {
+  return appState.sourceDocs.length ? appState.sourceDocs : appState.docs;
+}
+
 function triggerDownload(blobOrBytes, fileName, mime = 'application/pdf') {
   const blob = blobOrBytes instanceof Blob ? blobOrBytes : new Blob([blobOrBytes], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -179,33 +198,122 @@ function triggerDownload(blobOrBytes, fileName, mime = 'application/pdf') {
 // ==========================================
 // FILE LOADING (Single, Multiple, Folder, Drag-Drop)
 // ==========================================
+
+function isSupportedFile(f) {
+  return (f.name || '').toLowerCase().endsWith('.pdf') || f.type === 'application/pdf' || isImageFile(f);
+}
+
+function tagSourcePages(item) {
+  item.pages.forEach(pg => {
+    pg.pdfDoc = item.pdfDoc;
+    pg.sourceBytes = item.bytes;
+    pg.sourceKey = item.relPath + '#' + item.id;
+    pg.sourceName = item.name;
+  });
+  return item;
+}
+
+function escapeHtml(t) {
+  return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function makeCombinedDoc() {
+  const pages = [];
+  appState.sourceDocs.forEach(d => d.pages.forEach(pg => pages.push(pg)));
+  return { id: 'combined', name: 'Combined document', relPath: 'combined', combined: true, pages };
+}
+
+function refreshDocsView() {
+  if (appState.combined && appState.sourceDocs.length) {
+    appState.docs = [makeCombinedDoc()];
+  } else {
+    appState.docs = [...appState.sourceDocs];
+  }
+  if (appState.currentDocIdx >= appState.docs.length) appState.currentDocIdx = 0;
+}
+
+function askAddChoice(title, text, choices) {
+  return new Promise(resolve => {
+    const modal = $('add-choice-modal');
+    $('add-choice-title').textContent = title;
+    $('add-choice-text').textContent = text;
+    const box = $('add-choice-buttons');
+    box.innerHTML = '';
+    const done = (v) => { modal.classList.add('hidden'); resolve(v); };
+    choices.forEach(c => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'choice-card' + (c.primary ? ' primary' : '');
+      b.dataset.choice = c.value;
+      const t = document.createElement('span'); t.className = 'export-title'; t.textContent = c.label;
+      const d = document.createElement('span'); d.className = 'export-sub'; d.textContent = c.desc;
+      b.append(t, d);
+      b.onclick = () => done(c.value);
+      box.appendChild(b);
+    });
+    $('btn-add-choice-cancel').onclick = () => done(null);
+    modal.classList.remove('hidden');
+  });
+}
+
 async function handleFiles(fileList) {
-  const pdfFiles = Array.from(fileList || []).filter(f => f.name.toLowerCase().endsWith('.pdf'));
-  if (pdfFiles.length === 0) {
-    showToast('No PDF files found in selection.', 'error');
+  const files = Array.from(fileList || []).filter(isSupportedFile);
+  if (files.length === 0) {
+    showToast('Please choose PDF files or photos (JPG, PNG, WebP).', 'error');
     return;
   }
 
-  setBusy(true, 'Loading PDF files...', 5, `0 / ${pdfFiles.length}`);
+  let mode = 'replace';
+  const hasDocs = appState.sourceDocs.length > 0;
+  if (hasDocs) {
+    mode = await askAddChoice('Add these files', files.length + (files.length > 1 ? ' files' : ' file') + ' selected. What should happen to them?', [
+      { value: 'combine', label: 'Add to my pages (one combined PDF)', desc: 'Put them after your current pages. You can reorder everything together.', primary: true },
+      { value: 'separate', label: 'Keep as separate PDFs', desc: 'Each file stays its own PDF, so you can download them together as a ZIP.' },
+      { value: 'replace', label: 'Start over with these files', desc: 'Remove the files that are open now.' }
+    ]);
+    if (!mode) return;
+  } else if (files.length > 1) {
+    mode = await askAddChoice('How should these files be used?', files.length + ' files selected.', [
+      { value: 'combine', label: 'Combine into one PDF', desc: 'All pages go into one document. Reorder pages from any file.', primary: true },
+      { value: 'separate', label: 'Keep as separate PDFs', desc: 'Work on each file and download them together as a ZIP.' }
+    ]);
+    if (!mode) return;
+  }
+
+  setBusy(true, 'Opening files...', 5, '0 / ' + files.length);
   const loaded = [];
-  for (let i = 0; i < pdfFiles.length; i++) {
-    const f = pdfFiles[i];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
     try {
-      const item = await loadPdfFromFile(f, f.webkitRelativePath || f.name);
-      loaded.push(item);
-      setBusy(true, 'Loading PDF files...', ((i + 1) / pdfFiles.length) * 100, f.name);
+      const rel = f.webkitRelativePath || f.name;
+      const item = isImageFile(f) && !(f.name || '').toLowerCase().endsWith('.pdf')
+        ? await loadImageAsPdf(f, rel)
+        : await loadPdfFromFile(f, rel);
+      loaded.push(tagSourcePages(item));
+      setBusy(true, 'Opening files...', ((i + 1) / files.length) * 100, f.name);
     } catch (err) {
-      console.error('Failed to load PDF:', f.name, err);
-      showToast(`Could not open ${f.name}: ${err.message}`, 'error');
+      console.error('Failed to load file:', f.name, err);
+      showToast('Could not open ' + f.name + ': ' + err.message, 'error');
     }
   }
   setBusy(false);
-
   if (loaded.length === 0) return;
 
-  appState.docs = loaded;
-  appState.currentDocIdx = 0;
+  if (mode === 'replace') {
+    appState.sourceDocs = loaded;
+    appState.combined = false;
+    appState.pageOverrides = {};
+  } else if (mode === 'combine') {
+    appState.sourceDocs = [...appState.sourceDocs, ...loaded];
+    appState.combined = true;
+  } else {
+    appState.sourceDocs = [...appState.sourceDocs, ...loaded];
+    appState.combined = false;
+  }
+  refreshDocsView();
+  appState.currentDocIdx = (mode === 'separate' && hasDocs) ? appState.docs.length - loaded.length : 0;
   appState.currentPagePos = 0;
+  appState.viewingCover = false;
   appState.rawCacheKey = null;
 
   $('empty-state').classList.add('hidden');
@@ -216,16 +324,46 @@ async function handleFiles(fileList) {
   $('btn-ocr-all').disabled = false;
 
   updateBatchBar();
+  updateCombineControls();
   syncControlsFromActiveSettings();
   syncOcrEditorForDoc();
   await renderPageRail();
   fitZoom();
-  showToast(`Loaded ${loaded.length} PDF${loaded.length > 1 ? 's' : ''}.`, 'success');
+  const pages = loaded.reduce((n, d) => n + d.pages.length, 0);
+  showToast(appState.combined ? 'Added ' + pages + ' page' + (pages > 1 ? 's' : '') + ' to one combined PDF.' : 'Loaded ' + loaded.length + ' file' + (loaded.length > 1 ? 's' : '') + '.', 'success');
+}
+
+function updateCombineControls() {
+  const box = $('combine-controls');
+  if (!box) return;
+  const n = appState.sourceDocs.length;
+  box.classList.toggle('hidden', n === 0);
+  const combined = appState.combined;
+  $('combine-status').textContent = combined
+    ? 'One combined PDF · ' + n + ' file' + (n > 1 ? 's' : '')
+    : (n > 1 ? n + ' separate PDFs (batch)' : 'One file');
+  $('btn-combine-docs').classList.toggle('hidden', combined || n < 2);
+  $('btn-separate-docs').classList.toggle('hidden', !combined);
+}
+
+async function setCombinedMode(combined) {
+  if (!appState.sourceDocs.length) return;
+  appState.combined = combined;
+  refreshDocsView();
+  appState.currentDocIdx = 0;
+  appState.currentPagePos = 0;
+  appState.rawCacheKey = null;
+  updateBatchBar();
+  updateCombineControls();
+  syncOcrEditorForDoc();
+  await renderPageRail();
+  fitZoom();
+  showToast(combined ? 'All pages are now in one combined PDF.' : 'Files are separate again. Batch ZIP downloads each one.', 'success');
 }
 
 function updateBatchBar() {
   const bar = $('batch-bar');
-  if (appState.docs.length <= 1) {
+  if (appState.docs.length <= 1 || appState.combined) {
     bar.classList.add('hidden');
     return;
   }
@@ -266,16 +404,34 @@ async function renderPageRail() {
   $('page-count-pill').textContent = `${activeCount}/${doc.pages.length}`;
   $('btn-restore-all').classList.toggle('hidden', !anyDeleted);
 
+  if (appState.globalSettings.cover?.enabled) {
+    const coverCard = document.createElement('div');
+    coverCard.className = 'page-card cover-card' + (appState.viewingCover ? ' active' : '');
+    coverCard.id = 'cover-page-card';
+    const size = coverPageSize(appState.globalSettings.cleanup, getTargetPageSizePt);
+    const c = document.createElement('canvas');
+    c.width = 140; c.height = Math.round(140 * size.height / size.width);
+    const logo = await loadImageEl(appState.globalSettings.cover.logoDataUrl);
+    drawCoverOnCanvas(c.getContext('2d'), size.width, size.height, appState.globalSettings.cover, logo, 140 / size.width);
+    coverCard.innerHTML = '<div class="page-thumb-wrap"><img alt="Cover page" src="' + c.toDataURL('image/jpeg', 0.8) + '" /></div><div class="page-card-meta"><span class="page-num-label">Cover page</span><span class="page-dim-label">First page</span></div>';
+    coverCard.addEventListener('click', () => {
+      appState.viewingCover = true;
+      renderPageRail();
+      schedulePreview(true);
+    });
+    list.appendChild(coverCard);
+  }
+
   for (let idx = 0; idx < doc.pages.length; idx++) {
     const p = doc.pages[idx];
     if (!p.thumbDataUrl) {
-      p.thumbDataUrl = await renderThumbnail(doc.pdfDoc, p.originalIndex, p.rotation);
+      p.thumbDataUrl = await renderThumbnail(p.pdfDoc || doc.pdfDoc, p.originalIndex, p.rotation);
     }
     const swapped = (p.rotation % 180) !== 0;
     const w = Math.round(swapped ? p.height : p.width);
     const h = Math.round(swapped ? p.width : p.height);
     const orient = w > h ? 'L' : 'P';
-    const hasOverride = Boolean(appState.pageOverrides[makePageKey(doc.relPath, p.originalIndex)]);
+    const hasOverride = Boolean(appState.pageOverrides[makePageKey(p.sourceKey || doc.relPath, p.originalIndex)]);
 
     const card = document.createElement('div');
     card.className = `page-card${idx === appState.currentPagePos ? ' active' : ''}${p.deleted ? ' deleted' : ''}`;
@@ -287,6 +443,7 @@ async function renderPageRail() {
       <div class="page-card-meta">
         <span class="page-num-label">Page ${idx + 1}${p.deleted ? ' (Removed)' : ''}</span>
         <span class="page-dim-label">${w}×${h} ${orient}</span>
+        ${doc.combined ? '<span class="page-source-label">' + escapeHtml(p.sourceName || '') + '</span>' : ''}
       </div>
       <div class="page-card-actions">
         <button data-act="up" title="Move Up" ${idx === 0 ? 'disabled' : ''}>↑</button>
@@ -310,6 +467,7 @@ async function renderPageRail() {
         handlePageAction(idx, btn.dataset.act);
         return;
       }
+      appState.viewingCover = false;
       selectPage(idx);
     });
 
@@ -351,6 +509,7 @@ function selectPage(idx) {
   const doc = getCurrentDoc();
   if (!doc || idx < 0 || idx >= doc.pages.length) return;
   appState.currentPagePos = idx;
+  appState.viewingCover = false;
   appState.rawCacheKey = null;
   syncControlsFromActiveSettings();
   updatePageNavToolbar();
@@ -394,8 +553,36 @@ function schedulePreview(immediate = false) {
   }
 }
 
+function contentPageInfo(doc, pageMeta) {
+  const active = doc.pages.filter(p => !p.deleted);
+  let idx = active.indexOf(pageMeta);
+  if (idx < 0) idx = 0;
+  return { index: idx, total: active.length, cover: Boolean(appState.globalSettings.cover?.enabled) };
+}
+
 async function renderPreview() {
   const doc = getCurrentDoc();
+  if (doc && appState.viewingCover && appState.globalSettings.cover?.enabled) {
+    const myId = ++previewRenderId;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = $('preview-canvas');
+    await drawCoverPreview(canvas, appState, appState.zoom, dpr);
+    if (myId !== previewRenderId) return;
+    const f = appState.globalSettings.footer;
+    if (f?.enabled && f.numberOnCover && f.showPageNumbers) {
+      const total = doc.pages.filter(p => !p.deleted).length;
+      const k = appState.zoom * dpr;
+      drawFooterOnCanvas(canvas.getContext('2d'), canvas.width / k, canvas.height / k, { ...f, creatorName: '', handle: '' }, { index: -1, total, cover: true }, k);
+    }
+    if (appState.globalSettings.cover.stampWatermark) {
+      const size = coverPageSize(appState.globalSettings.cleanup, getTargetPageSizePt);
+      drawWatermarksOnPreviewCanvas(canvas.getContext('2d'), size.width, size.height, appState.zoom * dpr,
+        appState.globalSettings.textWatermark, appState.globalSettings.imageWatermark, appState.logoImgEl, false, 0);
+    }
+    $('page-dim-badge').textContent = 'COVER PAGE';
+    if (window.__pnsOnPreview) window.__pnsOnPreview();
+    return;
+  }
   const pageMeta = getCurrentPageMeta();
   if (!doc || !pageMeta) return;
 
@@ -403,9 +590,9 @@ async function renderPreview() {
   const settings = getActiveSettings();
   const { cleanup, textWatermark, imageWatermark } = settings;
 
-  const cacheKey = `${doc.id}:${pageMeta.originalIndex}:${pageMeta.rotation}`;
+  const cacheKey = `${doc.id}:${pageMeta.sourceKey || ''}:${pageMeta.originalIndex}:${pageMeta.rotation}`;
   if (appState.rawCacheKey !== cacheKey || !appState.rawCacheCanvas) {
-    const rendered = await renderPageToCanvas(doc.pdfDoc, pageMeta.originalIndex, 1.8, pageMeta.rotation);
+    const rendered = await renderPageToCanvas(pageMeta.pdfDoc || doc.pdfDoc, pageMeta.originalIndex, 1.8, pageMeta.rotation);
     if (myId !== previewRenderId) return;
     appState.rawCacheKey = cacheKey;
     appState.rawCacheCanvas = rendered.canvas;
@@ -464,6 +651,8 @@ async function renderPreview() {
   );
 
   $('page-dim-badge').textContent = `${Math.round(origW)}×${Math.round(origH)} → ${Math.round(target.width)}×${Math.round(target.height)} pt`;
+  drawFooterOnCanvas(ctx, target.width, target.height, appState.globalSettings.footer, contentPageInfo(doc, pageMeta), pxPerPt);
+
   if (window.__pnsOnPreview) window.__pnsOnPreview();
 }
 
@@ -804,12 +993,12 @@ async function runOcrForPages(pagePositions) {
       const pMeta = doc.pages[pos];
       if (!pMeta || pMeta.deleted) continue;
 
-      const key = makePageKey(doc.relPath, pMeta.originalIndex);
+      const key = makePageKey(pMeta.sourceKey || doc.relPath, pMeta.originalIndex);
       const cleanup = appState.pageOverrides[key]?.cleanup || appState.globalSettings.cleanup;
 
       const pageLabel = `page ${i + 1}/${pagePositions.length}`;
       setBusy(true, `${modeName} — ${pageLabel}`, (i / pagePositions.length) * 100, 'Preparing cleaned scan...');
-      const { canvas } = await renderPageToCanvas(doc.pdfDoc, pMeta.originalIndex, 2.0, pMeta.rotation);
+      const { canvas } = await renderPageToCanvas(pMeta.pdfDoc || doc.pdfDoc, pMeta.originalIndex, 2.0, pMeta.rotation);
       const enhanced = enhanceCanvas(canvas, cleanup);
 
       const md = await runOcrOnCanvas(enhanced, { ...appState.ocrConfig, __pageLabel: pageLabel }, (status) => {
@@ -861,7 +1050,7 @@ async function handleExportCleanOcrPdf() {
       const activePages = doc.pages.filter(p => !p.deleted);
       for (let i = 0; i < activePages.length; i++) {
         const pMeta = activePages[i];
-        const { canvas } = await renderPageToCanvas(doc.pdfDoc, pMeta.originalIndex, 1.5, pMeta.rotation);
+        const { canvas } = await renderPageToCanvas(pMeta.pdfDoc || doc.pdfDoc, pMeta.originalIndex, 1.5, pMeta.rotation);
         const enhanced = enhanceCanvas(canvas, appState.globalSettings.cleanup);
         scanUrls.push(enhanced.toDataURL('image/jpeg', 0.85));
       }
@@ -1170,7 +1359,7 @@ function bindEvents() {
     try {
       const bytes = await exportSinglePdf(doc, appState.globalSettings, appState.pageOverrides, (cur, tot) => {
         setBusy(true, `Exporting ${doc.name}...`, (cur / tot) * 100, `Page ${cur} / ${tot}`);
-      });
+      }, exportOpts());
       const outName = doc.name.replace(/\.pdf$/i, '') + '_studio.pdf';
       triggerDownload(bytes, outName, 'application/pdf');
       showToast(`Exported ${outName}`, 'success');
@@ -1184,13 +1373,13 @@ function bindEvents() {
 
   $('btn-export-zip').onclick = async () => {
     if (appState.docs.length === 0) return;
-    setBusy(true, 'Exporting Batch ZIP...', 5, `0 / ${appState.docs.length} PDFs`);
+    setBusy(true, 'Exporting Batch ZIP...', 5, `0 / ${batchDocs().length} PDFs`);
     try {
-      const blob = await exportBatchZip(appState.docs, appState.globalSettings, appState.pageOverrides, (cur, tot, name) => {
+      const blob = await exportBatchZip(batchDocs(), appState.globalSettings, appState.pageOverrides, (cur, tot, name) => {
         setBusy(true, 'Exporting Batch ZIP...', (cur / tot) * 100, `${cur}/${tot}: ${name}`);
-      });
+      }, exportOpts());
       triggerDownload(blob, 'watermark_done_batch.zip', 'application/zip');
-      showToast(`Batch ZIP exported (${appState.docs.length} PDFs + export_log.txt).`, 'success');
+      showToast(`Batch ZIP exported (${batchDocs().length} PDFs + export_log.txt).`, 'success');
     } catch (err) {
       console.error(err);
       showToast(`Batch export failed: ${err.message}`, 'error');
@@ -1331,7 +1520,7 @@ window.__pdfNotesStudio = {
   getState: () => appState,
   exportCurrentPdfBytes: async () => {
     const doc = getCurrentDoc();
-    return await exportSinglePdf(doc, appState.globalSettings, appState.pageOverrides);
+    return await exportSinglePdf(doc, appState.globalSettings, appState.pageOverrides, undefined, exportOpts());
   },
   exportCleanOcrPdfBytes: async (markdown) => {
     return await generateCleanOcrPdf({
@@ -1383,9 +1572,26 @@ const simpleUI = initSimpleUI({
   appState, getActiveSettings, getCurrentDoc, mobileLayout, isMobileLayout,
   setOcrProvider, showToast
 });
+const shareUI = initShareUI({
+  appState, showToast,
+  preview: () => schedulePreview(),
+  refresh: () => { syncControlsFromActiveSettings(); schedulePreview(true); },
+  rerenderRail: () => renderPageRail(),
+  remember: () => watermarkLibrary.rememberSettings ? watermarkLibrary.rememberSettings() : null,
+  setCombinedMode,
+  showCover: () => {
+    appState.viewingCover = true;
+    if (isMobileLayout()) mobileLayout.setView('preview');
+    renderPageRail();
+    schedulePreview(true);
+  },
+  saveLogoToLibrary: async () => {}
+});
+
 window.__pnsOnSync = () => {
   watermarkLibrary.syncSelection();
   simpleUI.sync();
+  shareUI.sync();
 };
 window.__pnsOnPreview = () => simpleUI.updatePreview();
 window.__pdfNotesStudio.libraryReady = () => watermarkLibrary.ready;

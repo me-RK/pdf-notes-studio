@@ -10,6 +10,8 @@ import {
   getCssFont
 } from './watermarkRenderer.js';
 import { makePageKey } from './state.js';
+import * as pdfjsLib from 'pdfjs-dist';
+import { drawFooterOnCanvas, drawCoverOnCanvas, loadImageEl, coverPageSize } from './shareExtras.js';
 
 function getStandardFontEnum(wm) {
   const fam = wm.fontFamily || 'Helvetica';
@@ -248,24 +250,101 @@ export async function applyWatermarksToPdfBytes(pdfBytes, textWm, imageWm) {
   return await pdfDoc.save();
 }
 
+
+async function canvasToPngBytesLocal(canvas) {
+  return canvasToPngBytes(canvas);
+}
+
+async function stampFooterOnPdfPage(pdfDoc, page, footer, info) {
+  if (!footer?.enabled) return;
+  const { width, height } = page.getSize();
+  const scale = 3;
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(width * scale);
+  c.height = Math.ceil(height * scale);
+  const ctx = c.getContext('2d');
+  drawFooterOnCanvas(ctx, width, height, footer, info, scale);
+  const png = await pdfDoc.embedPng(await canvasToPngBytesLocal(c));
+  page.drawImage(png, { x: 0, y: 0, width, height });
+}
+
+async function buildCoverCanvas(cover, size, scale) {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(size.width * scale);
+  c.height = Math.ceil(size.height * scale);
+  const ctx = c.getContext('2d');
+  const logo = await loadImageEl(cover.logoDataUrl);
+  drawCoverOnCanvas(ctx, size.width, size.height, cover, logo, scale);
+  return c;
+}
+
+export async function renderCoverPreviewCanvas(cover, size, scale = 1.5) {
+  return buildCoverCanvas(cover, size, scale);
+}
+
+async function flattenPdfBytes(bytes, onProgress) {
+  const pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const out = await PDFDocument.create();
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pg = await pdf.getPage(i);
+    const base = pg.getViewport({ scale: 1 });
+    const vp = pg.getViewport({ scale: 2.0 }); // ~144 DPI
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(vp.width));
+    c.height = Math.max(1, Math.round(vp.height));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, c.width, c.height);
+    await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+    const img = await out.embedJpg(await canvasToJpegBytes(c, 0.85));
+    const np = out.addPage([base.width, base.height]);
+    np.drawImage(img, { x: 0, y: 0, width: base.width, height: base.height });
+    if (onProgress) onProgress(i, pdf.numPages);
+  }
+  await pdf.destroy();
+  return await out.save();
+}
+
 /**
  * Export a single loaded PDF item with page order, deletions, rotations,
  * normalization, scan enhancement, and per-page watermark overrides.
  */
-export async function exportSinglePdf(docItem, globalSettings, pageOverrides, onProgress) {
+export async function exportSinglePdf(docItem, globalSettings, pageOverrides, onProgress, options = {}) {
   const activePages = docItem.pages.filter(p => !p.deleted);
   if (activePages.length === 0) {
     throw new Error('All pages are deleted. Restore at least one page to export.');
   }
 
   const outDoc = await PDFDocument.create();
-  const srcDoc = await PDFDocument.load(docItem.bytes, { ignoreEncryption: true });
+  const srcDocs = new Map();
+  const getSrcDoc = async (bytes) => {
+    if (!srcDocs.has(bytes)) srcDocs.set(bytes, await PDFDocument.load(bytes, { ignoreEncryption: true }));
+    return srcDocs.get(bytes);
+  };
   const fontCache = {};
   const imgCache = {};
+  const footer = globalSettings.footer;
+  const cover = globalSettings.cover;
+  const total = activePages.length;
+
+  if (cover?.enabled) {
+    const size = coverPageSize(globalSettings.cleanup, getTargetPageSizePt);
+    const coverCanvas = await buildCoverCanvas(cover, size, 2.5);
+    const coverPage = outDoc.addPage([size.width, size.height]);
+    const coverImg = await outDoc.embedJpg(await canvasToJpegBytes(coverCanvas, 0.92));
+    coverPage.drawImage(coverImg, { x: 0, y: 0, width: size.width, height: size.height });
+    if (cover.stampWatermark) {
+      await stampWatermarksOnPdfPage(outDoc, coverPage, globalSettings.textWatermark, globalSettings.imageWatermark, fontCache, imgCache);
+    }
+    if (footer?.enabled && footer.numberOnCover && footer.showPageNumbers) {
+      await stampFooterOnPdfPage(outDoc, coverPage, { ...footer, creatorName: '', handle: '' }, { index: -1, total, cover: true });
+    }
+  }
 
   for (let i = 0; i < activePages.length; i++) {
     const pMeta = activePages[i];
-    const key = makePageKey(docItem.relPath, pMeta.originalIndex);
+    const key = makePageKey(pMeta.sourceKey || docItem.relPath, pMeta.originalIndex);
+    const pagePdfDoc = pMeta.pdfDoc || docItem.pdfDoc;
     const override = pageOverrides[key];
     const cleanup = override?.cleanup || globalSettings.cleanup;
     const textWm = override?.textWatermark || globalSettings.textWatermark;
@@ -292,7 +371,7 @@ export async function exportSinglePdf(docItem, globalSettings, pageOverrides, on
 
     if (needsRaster) {
       // Render at ~200 DPI (scale 2.5x PDF pts), apply enhancement & crop, embed crisp JPEG
-      const { canvas } = await renderPageToCanvas(docItem.pdfDoc, pMeta.originalIndex, 2.4, pMeta.rotation);
+      const { canvas } = await renderPageToCanvas(pagePdfDoc, pMeta.originalIndex, 2.4, pMeta.rotation);
       const enhanced = enhanceCanvas(canvas, cleanup);
       const jpgBytes = await canvasToJpegBytes(enhanced, 0.9);
       const embeddedImg = await outDoc.embedJpg(jpgBytes);
@@ -308,6 +387,7 @@ export async function exportSinglePdf(docItem, globalSettings, pageOverrides, on
       outPage.drawImage(embeddedImg, { x: dx, y: dy, width: drawW, height: drawH });
     } else {
       // Lossless vector embed via pdf-lib embedPage!
+      const srcDoc = await getSrcDoc(pMeta.sourceBytes || docItem.bytes);
       const [embeddedPage] = await outDoc.embedPages([srcDoc.getPage(pMeta.originalIndex)]);
       const srcW = embeddedPage.width;
       const srcH = embeddedPage.height;
@@ -326,7 +406,7 @@ export async function exportSinglePdf(docItem, globalSettings, pageOverrides, on
         });
       } else {
         // Rotate cleanly via canvas render when user rotated page
-        const { canvas } = await renderPageToCanvas(docItem.pdfDoc, pMeta.originalIndex, 2.4, pMeta.rotation);
+        const { canvas } = await renderPageToCanvas(pagePdfDoc, pMeta.originalIndex, 2.4, pMeta.rotation);
         const jpgBytes = await canvasToJpegBytes(canvas, 0.92);
         const embeddedImg = await outDoc.embedJpg(jpgBytes);
         const scale = Math.min(availW / canvas.width, availH / canvas.height);
@@ -342,19 +422,22 @@ export async function exportSinglePdf(docItem, globalSettings, pageOverrides, on
     }
 
     await stampWatermarksOnPdfPage(outDoc, outPage, textWm, imageWm, fontCache, imgCache);
+    await stampFooterOnPdfPage(outDoc, outPage, footer, { index: i, total, cover: Boolean(cover?.enabled) });
 
     if (onProgress) {
       onProgress(i + 1, activePages.length);
     }
   }
 
-  return await outDoc.save();
+  const bytes = await outDoc.save();
+  if (options.flatten) return await flattenPdfBytes(bytes, options.onFlattenProgress);
+  return bytes;
 }
 
 /**
  * Batch export all loaded PDFs to a ZIP archive preserving relative folder paths + export_log.txt.
  */
-export async function exportBatchZip(docItems, globalSettings, pageOverrides, onProgress) {
+export async function exportBatchZip(docItems, globalSettings, pageOverrides, onProgress, options = {}) {
   const zip = new JSZip();
   const startTime = Date.now();
   const logLines = [
@@ -369,9 +452,10 @@ export async function exportBatchZip(docItems, globalSettings, pageOverrides, on
 
   for (let idx = 0; idx < docItems.length; idx++) {
     const item = docItems[idx];
-    const relOut = item.relPath || item.name;
+    let relOut = item.relPath || item.name;
+    if (!/\.pdf$/i.test(relOut)) relOut = relOut.replace(/\.(jpe?g|png|webp)$/i, '') + '.pdf';
     try {
-      const pdfBytes = await exportSinglePdf(item, globalSettings, pageOverrides);
+      const pdfBytes = await exportSinglePdf(item, globalSettings, pageOverrides, undefined, options);
       zip.file(relOut, pdfBytes);
       const activeCount = item.pages.filter(p => !p.deleted).length;
       logLines.push(`[${idx + 1}/${docItems.length}] OK    ${relOut} (${activeCount} pages, ${(pdfBytes.byteLength / 1024).toFixed(1)} KB)`);

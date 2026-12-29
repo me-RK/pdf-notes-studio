@@ -38,7 +38,7 @@
 <div class="topbar-divider"></div>
 <button class="btn btn-secondary" id="btn-open-files" title="Open one or more PDF files">Add PDF</button>
 <button class="btn btn-secondary" id="btn-open-folder" title="Open a folder of PDFs for batch processing">Add folder</button>
-<input accept="application/pdf,.pdf" hidden="" id="input-files" multiple="" type="file"/>
+<input accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden="" id="input-files" multiple="" type="file"/>
 <input directory="" hidden="" id="input-folder" multiple="" type="file" webkitdirectory=""/>
 </div>
 <div class="batch-bar hidden" id="batch-bar">
@@ -47,7 +47,7 @@
 <button aria-label="Next PDF" class="btn btn-icon" id="btn-next-pdf" title="Next PDF">▶</button>
 </div>
 <div class="topbar-right">
-<button class="btn btn-secondary mobile-only" id="btn-mobile-add" title="Add PDF files">+ PDF</button>
+<button class="btn btn-secondary mobile-only" id="btn-mobile-add" title="Add PDF files or photos">+ PDF</button>
 <button class="btn btn-install hidden" id="btn-install" title="Install PDF Notes Studio as an app">
 <svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" viewBox="0 0 24 24" width="15"><path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M5 21h14"></path></svg>
 <span>Install</span>
@@ -78,9 +78,14 @@
 <div class="mobile-pages-tools mobile-only">
 <div class="mobile-batch-slot" id="mobile-batch-slot"></div>
 <div class="btn-row">
-<button class="btn btn-secondary btn-sm" id="btn-mobile-add-pages">+ Add PDF(s)</button>
+<button class="btn btn-secondary btn-sm" id="btn-mobile-add-pages">+ Add PDF or photos</button>
 <button class="btn btn-secondary btn-sm" id="btn-mobile-folder">Open Folder</button>
 </div>
+</div>
+<div class="combine-controls hidden" id="combine-controls">
+<div class="combine-status" id="combine-status"></div>
+<button class="btn btn-secondary btn-sm" id="btn-combine-docs" type="button" title="Put all pages from every file into one PDF">Combine into one PDF</button>
+<button class="btn btn-secondary btn-sm hidden" id="btn-separate-docs" type="button" title="Go back to separate files for batch export">Keep files separate</button>
 </div>
 <div class="page-list" id="page-list">
 <div class="rail-empty">Add a PDF to reorder, rotate, or remove its pages.</div>
@@ -128,7 +133,7 @@
 <h2>Make your PDF notes easy to read</h2>
 <p>Clean up handwritten notes, match page sizes, add your watermark, or turn the pages into editable text.</p>
 <div class="empty-actions">
-<button class="btn btn-primary" id="btn-empty-open">Add PDF</button>
+<button class="btn btn-primary" id="btn-empty-open">Add PDF or photos</button>
 <button class="btn btn-secondary" id="btn-empty-folder">Add a folder of PDFs</button>
 </div>
 <ol class="start-steps">
@@ -268,7 +273,16 @@
 </div>
 <div class="step-footer"><button class="btn btn-primary step-next" data-go="watermark" type="button">Next: add a watermark →</button></div></div>
 <!-- TAB 2: Watermark Studio -->
-<div class="tab-panel" id="tab-watermark"><div class="panel-intro"><span class="step-number">3</span><div><h2>Add a watermark</h2><p>Add text, a logo, or both. You can save your setup and use it again.</p></div></div><div class="panel-section lib-toolbar" id="lib-toolbar">
+<div class="tab-panel" id="tab-watermark"><div class="panel-intro"><span class="step-number">3</span><div><h2>Add a watermark</h2><p>Add text, a logo, or both. You can save your setup and use it again.</p></div></div><div class="panel-section share-templates" id="share-templates">
+<div class="section-title">Share-ready styles</div>
+<p class="lib-hint">Pick a style, fill in a few details, and we set up the watermark, credit line and cover for you. Everything stays editable.</p>
+<div class="template-grid">
+<button type="button" class="template-card" data-template="teacher"><strong>Teacher</strong><span>Your name on each page</span></button>
+<button type="button" class="template-card" data-template="college"><strong>College department</strong><span>Institute and department</span></button>
+<button type="button" class="template-card" data-template="channel"><strong>Notes channel</strong><span>Your channel handle</span></button>
+</div>
+</div>
+<div class="panel-section lib-toolbar" id="lib-toolbar">
 <div>
 <strong>Reuse your watermarks</strong>
 <span>Saved only on this device</span>
@@ -540,6 +554,42 @@
 <!-- Per-Page Overrides & Saved Presets -->
 
 
+<div class="panel-section" id="footer-section">
+<div class="section-title">Creator credit and page numbers</div>
+<label class="check-row"><input id="chk-footer" type="checkbox"/> <span>Add a credit line to every page</span></label>
+<div id="footer-fields" class="share-fields hidden">
+<label class="field"><span>Your name</span><input id="txt-footer-name" type="text" maxlength="80" placeholder="e.g. R. Krishnan"/></label>
+<label class="field"><span>Channel, school or social handle</span><input id="txt-footer-handle" type="text" maxlength="80" placeholder="e.g. @mynotes or Dept. of Physics"/></label>
+<label class="check-row"><input id="chk-footer-numbers" type="checkbox" checked=""/> <span>Show page numbers (Page 2 of 10)</span></label>
+<label class="field"><span>Place the line at the</span><select id="sel-footer-placement"><option value="footer">Bottom of the page</option><option value="header">Top of the page</option></select></label>
+<label class="check-row hidden" id="footer-cover-row"><input id="chk-footer-cover" type="checkbox"/> <span>Count the cover as page 1</span></label>
+</div>
+</div>
+<div class="panel-section" id="cover-section">
+<div class="section-title">Cover page</div>
+<label class="check-row"><input id="chk-cover" type="checkbox"/> <span>Add a cover page at the start</span></label>
+<div id="cover-fields" class="share-fields hidden">
+<label class="field"><span>Subject or title</span><input id="txt-cover-title" type="text" maxlength="120" placeholder="e.g. Human Physiology – Unit 2"/></label>
+<label class="field"><span>Subtitle (optional)</span><input id="txt-cover-subtitle" type="text" maxlength="120" placeholder="e.g. Class notes"/></label>
+<label class="field"><span>Author</span><input id="txt-cover-author" type="text" maxlength="80"/></label>
+<label class="field"><span>Institute or handle</span><input id="txt-cover-institute" type="text" maxlength="100"/></label>
+<div class="field"><span>Cover style</span>
+<div class="segmented" id="cover-styles">
+<button type="button" class="seg-btn active" data-cover-style="classic">Classic</button>
+<button type="button" class="seg-btn" data-cover-style="band">Colour band</button>
+<button type="button" class="seg-btn" data-cover-style="minimal">Minimal</button>
+</div></div>
+<div class="btn-row">
+<button type="button" class="btn btn-secondary btn-sm" id="btn-cover-logo">Choose cover logo</button>
+<button type="button" class="btn btn-ghost btn-sm" id="btn-cover-logo-from-wm">Use watermark logo</button>
+</div>
+<input type="file" id="input-cover-logo" accept="image/png,image/jpeg,image/webp" hidden=""/>
+<div id="cover-logo-row" class="logo-preview-row hidden"><img id="cover-logo-thumb" alt="Cover logo"/><button type="button" class="btn btn-ghost btn-sm" id="btn-cover-logo-clear">Remove logo</button></div>
+<label class="check-row"><input id="chk-cover-watermark" type="checkbox"/> <span>Also put the watermark on the cover</span></label>
+<button type="button" class="btn btn-secondary btn-sm hidden" id="btn-cover-preview" style="width:100%;margin-top:8px;">Preview cover</button>
+<p class="lib-hint">The cover becomes page 1 of the downloaded PDF.</p>
+</div>
+</div>
 <details class="more-options" id="page-specific-more"><summary>More options: change just this page</summary><div class="more-body"><div class="panel-section">
 <div class="section-title">Different settings for one page</div>
 <div class="override-status" id="override-status">Using global settings</div>
@@ -616,6 +666,7 @@
 <button class="export-card" disabled="" id="btn-d-export-zip" type="button"><span class="export-title">Download all PDFs (ZIP)</span><span class="export-sub">One compressed file containing every PDF</span></button>
 <button class="export-card" id="btn-d-export-clean" type="button"><span class="export-title">Download typed PDF</span><span class="export-sub">A typed PDF made from the converted text</span></button>
 </div>
+<label class="check-row flatten-row"><input id="chk-flatten" type="checkbox"/> <span><strong>Lock watermark into the page</strong><small>Turns each page into an image, so the watermark and credit line are part of the page. Text in the PDF won't be selectable. Makes files larger.</small></span></label>
 <p class="lib-hint" id="export-empty-hint">Add a PDF to start exporting.</p>
 </div>
 
@@ -640,6 +691,7 @@
 <button class="btn btn-secondary" id="btn-m-copy-md">Copy text</button>
 <button class="btn btn-secondary" id="btn-m-download-md">Download text file</button>
 </div>
+<label class="check-row flatten-row"><input id="chk-flatten-mobile" type="checkbox"/> <span><strong>Lock watermark into the page</strong><small>Turns each page into an image, so the watermark and credit line are part of the page. Text in the PDF won't be selectable. Makes files larger.</small></span></label>
 <div class="install-card" id="mobile-install-card">
 <div>
 <div class="export-title">Install PDF Notes Studio</div>
@@ -803,6 +855,29 @@
 <div class="modal-footer">
 <button class="btn btn-primary" id="btn-install-done">Got it</button>
 </div>
+</div>
+</div>
+<div id="add-choice-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-choice-title">
+<div class="modal-card">
+<div class="modal-header"><h3 id="add-choice-title">Add files</h3></div>
+<div class="modal-body"><p class="lib-hint" id="add-choice-text"></p><div id="add-choice-buttons" class="choice-list"></div></div>
+<div class="modal-footer"><button type="button" class="btn btn-ghost" id="btn-add-choice-cancel">Cancel</button></div>
+</div>
+</div>
+<div id="template-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="template-modal-title">
+<div class="modal-card">
+<div class="modal-header"><h3 id="template-modal-title">Style</h3><button type="button" class="btn btn-icon" id="btn-close-template" aria-label="Close" title="Close">✕</button></div>
+<div class="modal-body">
+<label class="field"><span id="lbl-template-name">Your name</span><input id="txt-template-name" type="text" maxlength="80"/></label>
+<label class="field" id="field-template-org"><span id="lbl-template-org">Institute</span><input id="txt-template-org" type="text" maxlength="100"/></label>
+<label class="field hidden" id="field-template-handle"><span id="lbl-template-handle">Handle</span><input id="txt-template-handle" type="text" maxlength="80"/></label>
+<label class="field"><span>Subject or title for the cover (optional)</span><input id="txt-template-title" type="text" maxlength="120"/></label>
+<div class="btn-row"><button type="button" class="btn btn-secondary btn-sm" id="btn-template-logo">Choose logo (optional)</button></div>
+<input type="file" id="input-template-logo" accept="image/png,image/jpeg,image/webp" hidden=""/>
+<p class="lib-hint" id="template-logo-name"></p>
+<label class="check-row"><input id="chk-template-cover" type="checkbox" checked=""/> <span>Add a cover page</span></label>
+</div>
+<div class="modal-footer"><button type="button" class="btn btn-ghost" id="btn-template-cancel">Cancel</button><button type="button" class="btn btn-primary" id="btn-template-apply">Apply style</button></div>
 </div>
 </div>
 <!-- Busy Progress Overlay -->

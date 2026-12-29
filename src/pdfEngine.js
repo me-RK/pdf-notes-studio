@@ -83,3 +83,64 @@ export function getTargetPageSizePt(origW, origH, cleanup) {
 export function mmToPt(mm) {
   return (mm * 72) / 25.4;
 }
+
+// Turn a JPG/PNG/WebP photo into a one-page PDF so it behaves like any other page.
+export function isImageFile(file) {
+  const n = (file.name || '').toLowerCase();
+  return /^image\/(jpeg|png|webp)$/.test(file.type || '') || /\.(jpe?g|png|webp)$/.test(n);
+}
+
+async function decodeImage(file) {
+  if (window.createImageBitmap) {
+    try {
+      return await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch { /* fall through */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('This image could not be opened.'));
+      img.src = url;
+    });
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+export async function loadImageAsPdf(file, relPath = null) {
+  const { PDFDocument } = await import('pdf-lib');
+  const bmp = await decodeImage(file);
+  const w = bmp.width || bmp.naturalWidth;
+  const h = bmp.height || bmp.naturalHeight;
+  // Limit very large phone photos to keep memory and file size reasonable.
+  const maxSide = 2600;
+  const k = Math.min(1, maxSide / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * k));
+  canvas.height = Math.max(1, Math.round(h * k));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  if (bmp.close) bmp.close();
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.9));
+  const jpg = new Uint8Array(await blob.arrayBuffer());
+
+  const pdf = await PDFDocument.create();
+  const img = await pdf.embedJpg(jpg);
+  // Size the page like the photo at ~150 DPI, but no larger than A4 on its long side.
+  let pw = canvas.width * 72 / 150;
+  let ph = canvas.height * 72 / 150;
+  const longSide = Math.max(pw, ph);
+  if (longSide > 841.89) { const f = 841.89 / longSide; pw *= f; ph *= f; }
+  const page = pdf.addPage([pw, ph]);
+  page.drawImage(img, { x: 0, y: 0, width: pw, height: ph });
+  const bytes = await pdf.save();
+
+  const item = await loadPdfFromFile(new File([bytes], file.name, { type: 'application/pdf' }), relPath || file.webkitRelativePath || file.name);
+  item.isImage = true;
+  item.name = file.name;
+  return item;
+}

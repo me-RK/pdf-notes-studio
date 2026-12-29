@@ -1,5 +1,9 @@
 // On-device storage for the Saved Logos library, named presets and last-used settings.
 import {
+  createDefaultFooter,
+  createDefaultCover
+} from './shareExtras.js';
+import {
   STORAGE_KEYS,
   createDefaultCleanup,
   createDefaultTextWatermark,
@@ -100,6 +104,8 @@ async function mutate(work, mode = 'readwrite') {
   });
 }
 
+function presetKindSafe(p) { return p?.kind === 'text' || p?.kind === 'image' ? p.kind : 'both'; }
+
 function normalizeSettings(value = {}, imageOverride) {
   const image = imageOverride || value?.imageWatermark || {};
   const imageWatermark = { ...createDefaultImageWatermark(), ...image };
@@ -110,7 +116,9 @@ function normalizeSettings(value = {}, imageOverride) {
   return {
     cleanup: { ...createDefaultCleanup(), ...(value?.cleanup || {}) },
     textWatermark: { ...createDefaultTextWatermark(), ...(value?.textWatermark || {}) },
-    imageWatermark
+    imageWatermark,
+    footer: { ...createDefaultFooter(), ...(value?.footer || {}) },
+    cover: { ...createDefaultCover(), ...(value?.cover || {}) }
   };
 }
 
@@ -171,9 +179,32 @@ export async function initLibrary() {
     const result = await mutate(data => {
       const logos = [...data.logos];
       const presets = [...data.presets];
+      const legacyFix = { presets: [], meta: [] };
+      const missingEnabled = (tw) => !tw || typeof tw.enabled !== 'boolean';
+      for (const pr of presets) {
+        if (presetKindSafe(pr) !== 'image' && missingEnabled(pr.textWatermark)) {
+          const fixed = { ...pr, textWatermark: { ...(pr.textWatermark || {}), enabled: true } };
+          presets[presets.indexOf(pr)] = fixed;
+          legacyFix.presets.push(fixed);
+        }
+      }
+      const storedLast = data.meta.find(m => m.key === 'last');
+      if (storedLast?.value && missingEnabled(storedLast.value.textWatermark)) {
+        legacyFix.meta.push({ key: 'last', value: { ...storedLast.value, textWatermark: { ...(storedLast.value.textWatermark || {}), enabled: true } } });
+      }
+      // Older versions had the text watermark on by default. Keep that for people
+      // who already used the app, so their pages don't change.
+      const keepLegacyText = (obj) => {
+        if (obj && obj.textWatermark && typeof obj.textWatermark.enabled !== 'boolean') {
+          obj.textWatermark = { ...obj.textWatermark, enabled: true };
+        } else if (obj && !obj.textWatermark) {
+          obj.textWatermark = { enabled: true };
+        }
+        return obj;
+      };
       const addedLogos = [];
       const addedPresets = [];
-      let last = data.meta.find(m => m.key === 'last')?.value || null;
+      let last = (legacyFix.meta[0]?.value) || data.meta.find(m => m.key === 'last')?.value || null;
       const hadLast = Boolean(last);
 
       const addLogo = (img) => {
@@ -205,6 +236,7 @@ export async function initLibrary() {
         let suffix = 2;
         while (existingNames.has(name)) name = old.name + ' (previous ' + (suffix++) + ')';
         existingNames.add(name);
+        keepLegacyText(old);
         prepared.push({ ...old, name, ...normalizeSettings(old) });
       }
       let first = presets.reduce((m, p) => Math.min(m, p.order ?? 0), 0) - prepared.length;
@@ -214,6 +246,7 @@ export async function initLibrary() {
         addedPresets.push(saved);
       }
 
+      if (legacy.last) keepLegacyText(legacy.last);
       if (!hadLast && (legacy.last || legacy.logo)) {
         if (legacy.logo) {
           const img = {
@@ -236,9 +269,9 @@ export async function initLibrary() {
 
       return {
         logos: { put: addedLogos },
-        presets: { put: addedPresets },
-        meta: { put: metaPut },
-        result: snapshot({ logos, texts: data.texts, presets, meta: last ? [{ key: 'last', value: last }] : data.meta })
+        presets: { put: [...addedPresets, ...legacyFix.presets] },
+        meta: { put: [...metaPut, ...legacyFix.meta] },
+        result: snapshot({ logos, texts: data.texts, presets, meta: last ? [{ key: 'last', value: last }] : (legacyFix.meta.length ? legacyFix.meta : data.meta) })
       };
     });
 

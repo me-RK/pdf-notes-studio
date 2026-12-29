@@ -96,11 +96,13 @@ export function initWatermarkLibrary(ctx) {
     }
   }
 
+  const withShare = (s) => ({ ...s, footer: appState.globalSettings.footer, cover: appState.globalSettings.cover });
+
   function flush() {
     clearTimeout(timer);
     timer = null;
     if (!ready || !pending) return saveChain;
-    const value = pending;
+    const value = { ...pending, footer: appState.globalSettings.footer, cover: appState.globalSettings.cover };
     pending = null;
     saveChain = saveChain.then(async () => {
       try {
@@ -176,6 +178,8 @@ export function initWatermarkLibrary(ctx) {
         target.cleanup = full.cleanup;
         target.textWatermark = full.textWatermark;
         target.imageWatermark = full.imageWatermark;
+        if (full.footer) target.footer = full.footer;
+        if (full.cover) target.cover = full.cover;
       } else if (kind === 'text') {
         target.textWatermark = full.textWatermark;
         ctx.showSubpanel('text');
@@ -352,7 +356,7 @@ export function initWatermarkLibrary(ctx) {
         const res = await operation('Could not update this item.', () => {
           if (e.type === 'logo') return storeLogoSettings(e.item.id, current.imageWatermark);
           if (e.type === 'text') return storeTextWatermark(e.item.name, current.textWatermark, e.item.id);
-          if (e.type === 'preset') return storePreset(e.item.name, current, true, presetKind(e.item));
+          if (e.type === 'preset') return storePreset(e.item.name, withShare(current), true, presetKind(e.item));
         });
         if (!res) editor = previous;
         render();
@@ -559,7 +563,7 @@ export function initWatermarkLibrary(ctx) {
       await ensureStorage();
       const res = kind === 'text'
         ? await storeTextWatermark(name, current.textWatermark)
-        : await storePreset(name, current, false, kind);
+        : await storePreset(name, withShare(current), false, kind);
       setLib(res);
       showStorageError('');
       $('txt-preset-name').value = '';
@@ -684,5 +688,5 @@ export function initWatermarkLibrary(ctx) {
     if (pending) flush();
   })();
 
-  return { ready: readyPromise, syncSelection, flush };
+  return { ready: readyPromise, syncSelection, flush, rememberSettings: () => remember(ctx.getActiveSettings()) };
 }
