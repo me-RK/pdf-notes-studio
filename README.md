@@ -14,12 +14,16 @@ A fast, 100% client-side web studio for **cleaning up handwritten PDF scans**, *
   - Real alpha opacity (0.05–1.0) and full arbitrary rotation (−180° to +180°) for both text and logos.
   - 9-point alignment grid, manual X/Y offsets, and **Tiled/Repeating Grid** layouts.
   - Relative, Fixed, and Adaptive auto-fit scaling + quick style presets (*Diagonal Center*, *Tiled Grid*, *Subtle Footer*, *Corner Stamp*).
-  - Per-page overrides (honored on export) and named presets saved in `localStorage`.
+  - Page-specific settings (honored on export) and a reusable library of logos, text watermarks and complete presets, saved on the device in IndexedDB.
 - **Handwriting OCR & Clean Typeset PDF:**
   - **Google Gemini (Free Tier)** default (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-helium`, or custom model).
   - **OpenAI-Compatible / OpenRouter** vision provider option.
   - **Free Offline OCR (Tesseract.js)**: the default when no API key is saved. Pick it from the **OCR Mode** switcher at the top of the *OCR & PDF* tab and click **Run Free Offline OCR (Page)** or **All Pages**. No key or setup needed. The OCR engine, WebAssembly core and English language model are hosted with the app itself (about 7 MB, downloaded on first use and then cached by the browser).
   - Side-by-side Original Scan + Markdown Editor / Live Preview, then export a styled A4 PDF with crisp headings, bullets, bordered tables, page numbers, optional original scan appendix, and optional watermark.
+
+## Saved watermarks
+
+Open **Watermark** (on a phone, **Edit → Watermark**). **Save** stores everything, only the text watermark, or only the image watermark. **My saved** lets you use, rename, update or delete saved items. Uploaded logos are saved automatically. The app remembers your last settings, and all saved watermarks stay in your browser on this device. Existing logos and presets from earlier versions are migrated automatically.
 
 ## Using Free Gemini Handwriting OCR
 

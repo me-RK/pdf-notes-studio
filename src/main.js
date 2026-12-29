@@ -1,4 +1,6 @@
 import './styles.css';
+import { initWatermarkLibrary } from './libraryUI.js';
+import { initSimpleUI } from './simpleUI.js';
 import { initMobileLayout, initInstall, registerServiceWorker, setOcrOpenClass, isMobileLayout } from './mobile.js';
 import {
   ENHANCE_PRESETS,
@@ -8,10 +10,6 @@ import {
   createDefaultImageWatermark,
   loadOcrConfig,
   saveOcrConfig,
-  loadSavedPresets,
-  savePresetsList,
-  loadSavedLogo,
-  saveLogoData,
   deepClone,
   makePageKey
 } from './state.js';
@@ -60,27 +58,63 @@ const appState = {
   ocrViewMode: 'edit'   // 'edit' | 'preview'
 };
 
-// Restore persisted logo if present
-const savedLogo = loadSavedLogo();
-if (savedLogo && savedLogo.dataUrl) {
-  Object.assign(appState.globalSettings.imageWatermark, savedLogo);
-  loadLogoImageElement(savedLogo.dataUrl);
-}
+const logoImageCache = new Map();
+let requestedLogoUrl = '';
+let logoLoadPromise = Promise.resolve();
 
 function loadLogoImageElement(dataUrl) {
   if (!dataUrl) {
+    requestedLogoUrl = '';
     appState.logoImgEl = null;
-    return;
+    logoLoadPromise = Promise.resolve();
+    return logoLoadPromise;
   }
-  const img = new Image();
-  img.onload = () => {
-    appState.logoImgEl = img;
-    appState.globalSettings.imageWatermark.naturalWidth = img.naturalWidth;
-    appState.globalSettings.imageWatermark.naturalHeight = img.naturalHeight;
-    schedulePreview();
-  };
-  img.src = dataUrl;
+  if (requestedLogoUrl === dataUrl && appState.logoImgEl) {
+    return logoLoadPromise;
+  }
+  if (requestedLogoUrl === dataUrl && !appState.logoImgEl && loadingLogoUrl === dataUrl) return logoLoadPromise;
+
+  requestedLogoUrl = dataUrl;
+  const cached = logoImageCache.get(dataUrl);
+  if (cached) {
+    appState.logoImgEl = cached;
+    loadingLogoUrl = '';
+    logoLoadPromise = Promise.resolve();
+    return logoLoadPromise;
+  }
+  appState.logoImgEl = null;
+  loadingLogoUrl = dataUrl;
+  logoLoadPromise = new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      logoImageCache.set(dataUrl, img);
+      if (logoImageCache.size > 8) logoImageCache.delete(logoImageCache.keys().next().value);
+      if (requestedLogoUrl === dataUrl) {
+        appState.logoImgEl = img;
+        loadingLogoUrl = '';
+        for (const settings of [appState.globalSettings, ...Object.values(appState.pageOverrides)]) {
+          if (settings.imageWatermark.dataUrl === dataUrl) {
+            settings.imageWatermark.naturalWidth = img.naturalWidth;
+            settings.imageWatermark.naturalHeight = img.naturalHeight;
+          }
+        }
+        schedulePreview();
+      }
+      resolve();
+    };
+    img.onerror = () => {
+      if (requestedLogoUrl === dataUrl) {
+        loadingLogoUrl = '';
+        appState.logoImgEl = null;
+        showToast('The saved logo could not be displayed.', 'error');
+      }
+      resolve();
+    };
+    img.src = dataUrl;
+  });
+  return logoLoadPromise;
 }
+let loadingLogoUrl = '';
 
 function getCurrentDoc() {
   return appState.docs[appState.currentDocIdx] || null;
@@ -263,6 +297,12 @@ async function renderPageRail() {
       </div>
     `;
 
+    card.querySelectorAll('button[data-act]').forEach(b => {
+      const label = ({ up: 'Move earlier', down: 'Move later', rotL: 'Rotate left', rotR: 'Rotate right', del: p.deleted ? 'Restore' : 'Remove' })[b.dataset.act];
+      b.title = label + ' — Page ' + (idx + 1);
+      b.setAttribute('aria-label', b.title);
+    });
+
     card.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-act]');
       if (btn) {
@@ -391,6 +431,7 @@ async function renderPreview() {
     ctx.fillRect(0, 0, cssW, cssH);
     ctx.drawImage(appState.rawCacheCanvas, 0, 0, cssW, cssH);
     $('page-dim-badge').textContent = `ORIGINAL · ${Math.round(origW)}×${Math.round(origH)} pt`;
+    if (window.__pnsOnPreview) window.__pnsOnPreview();
     return;
   }
 
@@ -423,6 +464,7 @@ async function renderPreview() {
   );
 
   $('page-dim-badge').textContent = `${Math.round(origW)}×${Math.round(origH)} → ${Math.round(target.width)}×${Math.round(target.height)} pt`;
+  if (window.__pnsOnPreview) window.__pnsOnPreview();
 }
 
 function fitZoom() {
@@ -512,12 +554,15 @@ function syncControlsFromActiveSettings() {
   $('val-txt-apad').textContent = `${tw.adaptivePadding}%`;
 
   // Image watermark
+  loadLogoImageElement(iw.dataUrl || '');
   if (iw.dataUrl) {
     $('logo-preview-row').classList.remove('hidden');
     $('logo-thumb').src = iw.dataUrl;
     $('logo-name').textContent = iw.fileName || 'Logo loaded';
   } else {
     $('logo-preview-row').classList.add('hidden');
+    $('logo-thumb').removeAttribute('src');
+    $('logo-name').textContent = '';
   }
   $('rng-img-opacity').value = iw.opacity;
   $('num-img-opacity').value = iw.opacity;
@@ -550,12 +595,13 @@ function syncControlsFromActiveSettings() {
   const isCustom = Boolean(key && appState.pageOverrides[key]);
   const st = $('override-status');
   if (isCustom) {
-    st.textContent = `Custom override active for Page ${appState.currentPagePos + 1}`;
+    st.textContent = `Page ${appState.currentPagePos + 1} has its own settings. Changes here affect only this page.`;
     st.classList.add('custom');
   } else {
-    st.textContent = 'Using global settings (applies to all non-overridden pages)';
+    st.textContent = 'Changes apply to every page, except pages with their own settings.';
     st.classList.remove('custom');
   }
+  if (window.__pnsOnSync) window.__pnsOnSync();
 }
 
 function setSegmentedActive(containerId, attr, val) {
@@ -571,6 +617,10 @@ function setAlignActive(gridId, val) {
 }
 
 function togglePosBoxes(prefix, mode) {
+  if (mode === 'manual' || mode === 'tiled') {
+    const advanced = $('' + prefix + '-pos-' + mode)?.querySelector('details');
+    if (advanced) advanced.open = true;
+  }
   $(`${prefix}-relative`).classList.toggle('hidden', mode !== 'relative');
   $(`${prefix}-manual`).classList.toggle('hidden', mode !== 'manual');
   $(`${prefix}-tiled`).classList.toggle('hidden', mode !== 'tiled');
@@ -585,25 +635,6 @@ function toggleScaleBoxes(prefix, mode) {
 // ==========================================
 // PRESETS & OCR CONFIG UI
 // ==========================================
-function refreshSavedPresetsSelect() {
-  const sel = $('sel-saved-presets');
-  const list = loadSavedPresets();
-  sel.innerHTML = '';
-  if (list.length === 0) {
-    const opt = document.createElement('option');
-    opt.value = '';
-    opt.textContent = 'No saved presets';
-    sel.appendChild(opt);
-    return;
-  }
-  list.forEach((p, i) => {
-    const opt = document.createElement('option');
-    opt.value = String(i);
-    opt.textContent = p.name;
-    sel.appendChild(opt);
-  });
-}
-
 function hasKeyFor(provider) {
   const cfg = appState.ocrConfig;
   if (provider === 'gemini') return Boolean((cfg.geminiApiKey || '').trim());
@@ -633,7 +664,7 @@ function updateOcrProviderBadges() {
   const note = $('ocr-mode-note');
   const pasteBtn = $('btn-ocr-paste-key');
 
-  document.querySelectorAll('#ocr-mode-switch .mode-card').forEach(b => {
+  document.querySelectorAll('#ocr-mode-switch .mode-card, #btn-ocr-custom-service').forEach(b => {
     const on = b.dataset.provider === cfg.provider;
     b.classList.toggle('active', on);
     b.setAttribute('aria-checked', on ? 'true' : 'false');
@@ -651,8 +682,8 @@ function updateOcrProviderBadges() {
     badge.textContent = narrow ? (geminiKey ? 'Gemini ✓' : 'Gemini') : (geminiKey ? 'OCR: Gemini ✓' : 'OCR: Gemini');
     nameEl.textContent = 'Google Gemini (Free Tier)';
     subEl.textContent = `${model} · ${geminiKey ? 'API key saved' : 'Key not set'}`;
-    pageLabel = 'Run Gemini OCR (Page)';
-    allLabel = 'All Pages';
+    pageLabel = 'Convert this page';
+    allLabel = 'Convert all pages';
     if (geminiKey) {
       note.textContent = 'Gemini AI understands handwriting, tables and diagrams best. Page images are sent to Google.';
       note.classList.add('ok');
@@ -668,8 +699,8 @@ function updateOcrProviderBadges() {
     badge.textContent = narrow ? (hasKey ? 'AI API ✓' : 'AI API') : (hasKey ? 'OCR: Vision API ✓' : 'OCR: Vision API');
     nameEl.textContent = 'OpenAI-Compatible / OpenRouter';
     subEl.textContent = `${cfg.openaiModel} · ${hasKey ? 'API key saved' : 'Key not set'}`;
-    pageLabel = 'Run AI OCR (Page)';
-    allLabel = 'All Pages';
+    pageLabel = 'Convert this page';
+    allLabel = 'Convert all pages';
     if (hasKey) {
       note.textContent = `Using ${cfg.openaiModel} at ${cfg.openaiBaseUrl}.`;
       note.classList.add('ok');
@@ -682,10 +713,10 @@ function updateOcrProviderBadges() {
   } else {
     dot.classList.add('ready');
     badge.textContent = narrow ? 'Offline ✓' : 'OCR: Free Offline ✓';
-    nameEl.textContent = 'Free Offline OCR (Tesseract.js)';
-    subEl.textContent = 'No API key · nothing leaves your device';
-    pageLabel = 'Run Free Offline OCR (Page)';
-    allLabel = 'All Pages';
+    nameEl.textContent = 'Free Offline OCR';
+    subEl.textContent = 'Free · works without an account';
+    pageLabel = 'Convert this page (free)';
+    allLabel = 'Convert all pages';
     note.textContent = 'Works right away with no key. Best for neat handwriting and printed text; for messy handwriting or complex tables, try Gemini AI.';
     note.classList.add('ok');
   }
@@ -740,7 +771,7 @@ let setOcrSplit = function (open) {
   $('chk-ocr-split').checked = open;
   $('ocr-split-pane').classList.toggle('hidden', !open);
   setOcrOpenClass(open);
-  $('btn-toggle-split').textContent = open ? 'Close Side-by-Side Editor' : 'Open Side-by-Side Editor';
+  $('btn-toggle-split').textContent = open ? 'Close text editor' : 'Open text editor';
   if (getCurrentDoc()) {
     setTimeout(fitZoom, 60);
   }
@@ -1075,43 +1106,7 @@ function bindEvents() {
   bindRangeAndNumber('rng-txt-size', 'num-txt-size', v => { getActiveSettings().textWatermark.fontSize = v; schedulePreview(); });
   $('rng-txt-apad').oninput = (e) => { getActiveSettings().textWatermark.adaptivePadding = Number(e.target.value); $('val-txt-apad').textContent = `${e.target.value}%`; schedulePreview(); };
 
-  // Image watermark bindings
-  $('btn-upload-logo').onclick = () => $('input-logo').click();
-  $('input-logo').onchange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      const iw = getActiveSettings().imageWatermark;
-      iw.dataUrl = dataUrl;
-      iw.fileName = file.name;
-      iw.enabled = true;
-      appState.globalSettings.imageWatermark.dataUrl = dataUrl;
-      appState.globalSettings.imageWatermark.fileName = file.name;
-      appState.globalSettings.imageWatermark.enabled = true;
-      saveLogoData({ dataUrl, fileName: file.name });
-      loadLogoImageElement(dataUrl);
-      syncControlsFromActiveSettings();
-      showToast(`Logo "${file.name}" loaded.`, 'success');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-  $('btn-clear-logo').onclick = () => {
-    const iw = getActiveSettings().imageWatermark;
-    iw.dataUrl = '';
-    iw.fileName = '';
-    iw.enabled = false;
-    appState.globalSettings.imageWatermark.dataUrl = '';
-    appState.globalSettings.imageWatermark.fileName = '';
-    appState.globalSettings.imageWatermark.enabled = false;
-    saveLogoData(null);
-    appState.logoImgEl = null;
-    syncControlsFromActiveSettings();
-    schedulePreview();
-  };
-
+  // Image watermark bindings (upload and library are handled by libraryUI.js)
   bindRangeAndNumber('rng-img-opacity', 'num-img-opacity', v => { getActiveSettings().imageWatermark.opacity = v; schedulePreview(); });
   bindRangeAndNumber('rng-img-rot', 'num-img-rot', v => { getActiveSettings().imageWatermark.rotation = v; schedulePreview(); });
 
@@ -1165,48 +1160,6 @@ function bindEvents() {
     await renderPageRail();
     schedulePreview();
     showToast(`Page ${appState.currentPagePos + 1} reverted to global settings.`);
-  };
-
-  // Named Presets
-  $('btn-save-preset').onclick = () => {
-    const name = $('txt-preset-name').value.trim();
-    if (!name) { showToast('Enter a preset name first.', 'error'); return; }
-    const list = loadSavedPresets().filter(p => p.name !== name);
-    list.unshift({
-      name,
-      cleanup: deepClone(getActiveSettings().cleanup),
-      textWatermark: deepClone(getActiveSettings().textWatermark),
-      imageWatermark: deepClone(getActiveSettings().imageWatermark)
-    });
-    savePresetsList(list);
-    $('txt-preset-name').value = '';
-    refreshSavedPresetsSelect();
-    showToast(`Preset "${name}" saved.`, 'success');
-  };
-  $('btn-load-preset').onclick = () => {
-    const idx = Number($('sel-saved-presets').value);
-    const list = loadSavedPresets();
-    const p = list[idx];
-    if (!p) return;
-    const target = getActiveSettings();
-    if (p.cleanup) target.cleanup = deepClone(p.cleanup);
-    if (p.textWatermark) target.textWatermark = deepClone(p.textWatermark);
-    if (p.imageWatermark) {
-      target.imageWatermark = deepClone(p.imageWatermark);
-      if (p.imageWatermark.dataUrl) loadLogoImageElement(p.imageWatermark.dataUrl);
-    }
-    syncControlsFromActiveSettings();
-    schedulePreview();
-    showToast(`Loaded preset "${p.name}".`, 'success');
-  };
-  $('btn-delete-preset').onclick = () => {
-    const idx = Number($('sel-saved-presets').value);
-    const list = loadSavedPresets();
-    if (!list[idx]) return;
-    const removed = list.splice(idx, 1)[0];
-    savePresetsList(list);
-    refreshSavedPresetsSelect();
-    showToast(`Deleted preset "${removed.name}".`);
   };
 
   // Export PDF & Batch ZIP
@@ -1409,5 +1362,34 @@ setOcrSplit = function (open) {
   if (open && isMobileLayout()) mobileLayout.showEditorPane('edit');
 };
 syncControlsFromActiveSettings();
-refreshSavedPresetsSelect();
+updateOcrProviderBadges();
+
+const watermarkLibrary = initWatermarkLibrary({
+  appState,
+  getActiveSettings,
+  showToast,
+  sync: () => syncControlsFromActiveSettings(),
+  preview: () => schedulePreview(),
+  fitZoom: () => { if (getCurrentDoc()) fitZoom(); },
+  hasDoc: () => Boolean(getCurrentDoc()),
+  waitForLogo: () => logoLoadPromise,
+  showSubpanel: (sub) => {
+    setSegmentedActive('wm-subtabs', 'sub', sub);
+    $('wm-sub-text').classList.toggle('hidden', sub !== 'text');
+    $('wm-sub-image').classList.toggle('hidden', sub !== 'image');
+  }
+});
+const simpleUI = initSimpleUI({
+  appState, getActiveSettings, getCurrentDoc, mobileLayout, isMobileLayout,
+  setOcrProvider, showToast
+});
+window.__pnsOnSync = () => {
+  watermarkLibrary.syncSelection();
+  simpleUI.sync();
+};
+window.__pnsOnPreview = () => simpleUI.updatePreview();
+window.__pdfNotesStudio.libraryReady = () => watermarkLibrary.ready;
+window.__pdfNotesStudio.flushSettings = () => watermarkLibrary.flush();
+simpleUI.sync();
+
 updateOcrProviderBadges();
