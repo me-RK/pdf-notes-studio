@@ -289,6 +289,7 @@ async function handleFiles(fileList) {
       const item = isImageFile(f) && !(f.name || '').toLowerCase().endsWith('.pdf')
         ? await loadImageAsPdf(f, rel)
         : await loadPdfFromFile(f, rel);
+      if (f === sampleFile) item.isSample = true;
       loaded.push(tagSourcePages(item));
       setBusy(true, 'Opening files...', ((i + 1) / files.length) * 100, f.name);
     } catch (err) {
@@ -330,10 +331,21 @@ async function handleFiles(fileList) {
   await renderPageRail();
   fitZoom();
   const pages = loaded.reduce((n, d) => n + d.pages.length, 0);
+  if (loaded.length === 1 && files[0] === sampleFile) return;
   showToast(appState.combined ? 'Added ' + pages + ' page' + (pages > 1 ? 's' : '') + ' to one combined PDF.' : 'Loaded ' + loaded.length + ' file' + (loaded.length > 1 ? 's' : '') + '.', 'success');
 }
 
+let sampleFile = null;
+let sampleHintDismissed = false;
+
+function updateSampleHint() {
+  const hint = $('sample-hint');
+  if (!hint) return;
+  hint.classList.toggle('hidden', sampleHintDismissed || !appState.sourceDocs.some(d => d.isSample));
+}
+
 function updateCombineControls() {
+  updateSampleHint();
   const box = $('combine-controls');
   if (!box) return;
   const n = appState.sourceDocs.length;
@@ -1599,3 +1611,41 @@ window.__pdfNotesStudio.flushSettings = () => watermarkLibrary.flush();
 simpleUI.sync();
 
 updateOcrProviderBadges();
+
+// Original sample document, downloaded only when the visitor asks for it.
+$('btn-try-sample').onclick = async () => {
+  const btn = $('btn-try-sample');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = 'Loading sample...';
+  try {
+    const res = await fetch(import.meta.env.BASE_URL + 'samples/sample-notes.pdf');
+    if (!res.ok) throw new Error('Sample download failed');
+    const file = new File([await res.arrayBuffer()], 'Sample notes.pdf', { type: 'application/pdf' });
+    await watermarkLibrary.ready;
+    if (appState.sourceDocs.length === 0) {
+      sampleFile = file;
+      sampleHintDismissed = false;
+      await handleFiles([file]);
+      updateSampleHint();
+      if (isMobileLayout()) mobileLayout.setView('preview');
+      fitZoom();
+    }
+  } catch (err) {
+    showToast('Could not load the sample. Check your connection and try again.', 'error');
+  } finally {
+    sampleFile = null;
+    btn.disabled = false;
+    btn.textContent = 'Try a sample';
+  }
+};
+
+$('btn-sample-styles').onclick = () => {
+  simpleUI.go('watermark');
+  $('share-templates').scrollIntoView({ block: 'start', behavior: 'smooth' });
+};
+$('btn-sample-hint-close').onclick = () => {
+  sampleHintDismissed = true;
+  updateSampleHint();
+  fitZoom();
+};

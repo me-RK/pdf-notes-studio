@@ -8,11 +8,28 @@
 <meta content="yes" name="apple-mobile-web-app-capable"/>
 <meta content="default" name="apple-mobile-web-app-status-bar-style"/>
 <meta content="PDF Notes" name="apple-mobile-web-app-title"/>
-<meta content="Clean up handwritten PDF scans, normalize pages, add watermarks, and run free offline or AI OCR into a clean PDF." name="description"/>
+<meta content="For teachers, lecturers and students: clean up handwritten notes, add your name or logo, create a cover page, and share polished study PDFs. Everything stays on your device." name="description"/>
 <link href="./manifest.webmanifest" rel="manifest"/>
 <link href="./icons/apple-touch-icon.png" rel="apple-touch-icon"/>
 <link href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f766e'/%3E%3Cpath d='M10 7h8l5 5v13a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M12 18l3 3 5-6' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" rel="icon" type="image/svg+xml"/>
-<title>PDF Notes Studio — Cleanup, Watermark &amp; OCR</title>
+<title>PDF Notes Studio — Brand your study PDFs before you share them</title>
+<!-- Social preview URLs come from SITE_URL in vite.config.js. -->
+<meta property="og:title" content="PDF Notes Studio — Brand your study PDFs before you share them"/>
+<meta property="og:description" content="For teachers, lecturers and students: clean up handwritten notes, add your name or logo, create a cover page, and share polished study PDFs. Everything stays on your device."/>
+<meta property="og:image" content="%SITE_URL%og-preview.jpg"/>
+<meta property="og:image:type" content="image/jpeg"/>
+<meta property="og:image:width" content="1200"/>
+<meta property="og:image:height" content="630"/>
+<meta property="og:image:alt" content="PDF Notes Studio: before and after view of handwritten study notes, cleaned up and branded with a watermark and creator credit."/>
+<meta property="og:url" content="%SITE_URL%"/>
+<meta property="og:type" content="website"/>
+<meta property="og:site_name" content="PDF Notes Studio"/>
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:title" content="PDF Notes Studio — Brand your study PDFs before you share them"/>
+<meta name="twitter:description" content="For teachers, lecturers and students: clean up handwritten notes, add your name or logo, create a cover page, and share polished study PDFs. Everything stays on your device."/>
+<meta name="twitter:image" content="%SITE_URL%og-preview.jpg"/>
+<meta name="twitter:image:alt" content="PDF Notes Studio: before and after view of handwritten study notes, cleaned up and branded with a watermark and creator credit."/>
+<link rel="canonical" href="%SITE_URL%"/>
 <link href="https://fonts.googleapis.com" rel="preconnect"/>
 <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
@@ -136,6 +153,10 @@
 <button class="btn btn-primary" id="btn-empty-open">Add PDF or photos</button>
 <button class="btn btn-secondary" id="btn-empty-folder">Add a folder of PDFs</button>
 </div>
+<div class="sample-start">
+<button class="btn sample-btn" id="btn-try-sample" type="button">Try a sample</button>
+<span>Explore 3 sample pages of handwritten notes</span>
+</div>
 <ol class="start-steps">
 <li><b>1</b><div><strong>Add your PDF</strong><span>Choose a file or drop it here.</span></div></li>
 <li><b>2</b><div><strong>Clean and personalize</strong><span>Whiten the pages and add text or your logo.</span></div></li>
@@ -145,6 +166,13 @@
 </div>
 </div>
 <!-- Canvas Viewport (and optional Side-by-Side OCR Editor) -->
+<div class="sample-hint hidden" id="sample-hint" role="status">
+<div><strong>You're viewing sample notes.</strong> Choose a Share-ready style under Watermark to add your name, page numbers and a cover.</div>
+<div class="sample-hint-actions">
+<button class="btn btn-primary btn-sm" id="btn-sample-styles" type="button">See Share-ready styles</button>
+<button class="btn btn-ghost btn-icon" id="btn-sample-hint-close" type="button" aria-label="Dismiss sample hint" title="Dismiss sample hint">✕</button>
+</div>
+</div>
 <div class="stage-body hidden" data-mpane="scan" id="stage-body">
 <div class="segmented mobile-ocr-pane-tabs mobile-only" id="mobile-ocr-pane-tabs">
 <button class="seg-btn active" data-mpane="scan" type="button">Original Scan</button>

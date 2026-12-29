@@ -1,5 +1,5 @@
 /* PDF Notes Studio service worker */
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL_CACHE = 'pns-shell-' + VERSION;
 const ASSET_CACHE = 'pns-assets-' + VERSION;
 const RUNTIME_CACHE = 'pns-runtime-' + VERSION;

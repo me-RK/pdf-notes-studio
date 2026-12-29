@@ -30,6 +30,12 @@ Open **Watermark** (on a phone, **Edit → Watermark**). **Save** stores everyth
 1. Create a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
 2. Click **OCR: Gemini** in the top bar, paste your key, and click **Save Settings** (stored only in your browser's `localStorage`).
 
+## Link previews and custom domains
+
+The Open Graph and Twitter card tags, including the preview image at `public/og-preview.jpg`, use one public base URL. To move to a custom domain, change `siteUrl` at the top of `vite.config.js` (keep the trailing slash), then rebuild and redeploy. You can also run `SITE_URL=https://example.com/ npm run build` to override it for a single build. Social apps may cache an old preview; use their link-preview debugger to refresh it.
+
+The **Try a sample** button on the start screen downloads the original three-page sample `public/samples/sample-notes.pdf` only when tapped. Both the sample and the preview image can be regenerated with `python3 scripts_make_launch_assets.py`, which needs Pillow, NumPy, the project's Node dependencies, and the local Inter, Kalam and Patrick Hand fonts.
+
 ## Local Development
 
 ```bash
